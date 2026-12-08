@@ -61,8 +61,25 @@ async def test_thread_endpoint_returns_the_conversation_oldest_first(
 
     thread = await db_client.get(f"/api/v1/workflows/{second_id}/thread")
     assert thread.status_code == 200, thread.text
-    ids = [turn["id"] for turn in thread.json()]
+    turns = thread.json()
+    ids = [turn["id"] for turn in turns]
     assert ids == [first_id, second_id]  # root first, follow-up last
+
+    # Historical turns keep the same execution provenance as a direct workflow fetch.
+    # The chat uses this to explain models, tokens, fallbacks, and costs after a reload.
+    first_attempts = [execution for node in turns[0]["nodes"] for execution in node["executions"]]
+    assert first_attempts
+    assert all(attempt["provider"] for attempt in first_attempts)
+    assert all(attempt["model"] for attempt in first_attempts)
+    assert all(attempt["input_tokens"] > 0 for attempt in first_attempts)
+    assert all(attempt["output_tokens"] > 0 for attempt in first_attempts)
+    assert all(attempt["cost_usd"] >= 0 for attempt in first_attempts)
+    assert all(attempt["model_calls"] for attempt in first_attempts)
+    assert all(
+        call["provider"] and call["model"]
+        for attempt in first_attempts
+        for call in attempt["model_calls"]
+    )
 
 
 async def test_unknown_parent_is_ignored_rather_than_failing(db_client: AsyncClient) -> None:

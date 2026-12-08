@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe("Sprint 1 workspace", () => {
-  test("TC_20 submit a brief from the UI shows spawned agents with status and reason", async ({
+  test("TC_20 submit a brief from the UI shows a bespoke team with status and reason", async ({
     page,
   }) => {
     await page.goto("/office");
@@ -25,7 +25,8 @@ test.describe("Sprint 1 workspace", () => {
       .fill("Audit this repository for security vulnerabilities and write a findings report.");
     const submitted = page.waitForResponse(
       (response) =>
-        response.request().method() === "POST" && /\/api\/v1\/tasks(\?|$)/.test(response.url()),
+        response.request().method() === "POST" &&
+        /\/api\/v1\/tasks\/generative(\?|$)/.test(response.url()),
     );
     await page.getByTestId("assign-work").click();
     expect((await submitted).ok()).toBe(true);
@@ -33,13 +34,13 @@ test.describe("Sprint 1 workspace", () => {
 
     await expect(page.getByTestId("workflow-status")).toBeVisible({ timeout: 30_000 });
     const reasons = page.locator('[data-testid^="node-reason-"]');
-    await expect(reasons.first()).toContainText("Selected for:");
+    await expect(reasons.first()).toContainText("Selected for bespoke team");
     expect(await reasons.count()).toBeGreaterThanOrEqual(2);
     await expect(page.locator('[data-testid^="node-status-"]').first()).toHaveAttribute(
       "data-status",
       /.+/,
     );
-    await expect(page.getByTestId("skipped-agents")).toContainText("data-cleaner-agent");
+    await expect(page.getByTestId("skipped-agents")).toHaveCount(0);
   });
 
   test("TC_21 empty brief is blocked in the UI", async ({ page }) => {
@@ -94,7 +95,9 @@ test.describe("Sprint 1 workspace", () => {
     await expect(page.getByTestId("assign-work")).toBeEnabled();
 
     // A rejected enrollment names the field that is wrong.
-    await page.getByTestId("tab-agents").click();
+    await page.getByRole("button", { name: "Developer tools" }).click();
+    await page.getByTestId("tab-build").click();
+    await page.getByText("Custom agent enrollment", { exact: true }).click();
     await expect(page.getByTestId("enroll-form")).toBeVisible();
     await page.getByTestId("enroll-name").fill(`E2E Agent ${Date.now()}`);
     await page.getByTestId("enroll-description").fill("Created by the Sprint 1 browser test.");

@@ -182,15 +182,27 @@ jobs:
           npm ci
           npx playwright install --with-deps chromium
 
-      - name: Run smoke specs
+      - name: Run functional browser specs
         working-directory: frontend
-        run: npm run test:e2e
+        run: >-
+          npm run test:e2e --
+          e2e/office-smoke.spec.ts
+          e2e/phase45.spec.ts
+          e2e/sprint1.spec.ts
+          e2e/sprint2.spec.ts
+        env:
+          PLAYWRIGHT_BASE_URL: http://localhost:3000
+          CI: true
+
+      - name: Run Phase 6 accessibility, responsive, and performance gates
+        working-directory: frontend
+        run: npm run test:e2e -- e2e/phase6.spec.ts
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:3000
           CI: true
 
       - name: Upload Playwright report
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report

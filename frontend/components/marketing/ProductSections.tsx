@@ -1,27 +1,38 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { useReducedMotion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 
 import { WORKFLOW_STEPS } from "@/lib/design/agents";
 import { AgentNetwork } from "@/components/marketing/AgentNetwork";
 import { SectionAmbient } from "@/components/marketing/SectionAmbient";
 import { SectionReveal as Reveal } from "@/components/marketing/SectionReveal";
+import { useElementActivity, usePrefersReducedMotion } from "@/hooks/usePageMotion";
 
 export function WorkflowSection() {
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
+  const [sectionRef, active] = useElementActivity<HTMLElement>();
   const [step, setStep] = useState(0);
+  const [manualSelection, setManualSelection] = useState(false);
+  const automaticAdvances = useRef(0);
 
   useEffect(() => {
-    if (reduce) {
+    if (reduce || !active || manualSelection || automaticAdvances.current >= 3) {
       return;
     }
-    const id = window.setInterval(() => setStep((s) => (s + 1) % WORKFLOW_STEPS.length), 1600);
-    return () => window.clearInterval(id);
-  }, [reduce]);
+    let timer = 0;
+    const advance = () => {
+      automaticAdvances.current += 1;
+      setStep((current) => (current + 1) % WORKFLOW_STEPS.length);
+      if (automaticAdvances.current < 3) {
+        timer = window.setTimeout(advance, 1_600);
+      }
+    };
+    timer = window.setTimeout(advance, 1_600);
+    return () => window.clearTimeout(timer);
+  }, [active, manualSelection, reduce]);
 
   return (
-    <section className="mkt-section" id="how-it-works">
+    <section ref={sectionRef} className="mkt-section" id="how-it-works">
       <SectionAmbient variant="dots" />
       <div className="mkt-grid">
         <Reveal>
@@ -31,7 +42,13 @@ export function WorkflowSection() {
         <ol className="workflow-rail" aria-label="Workflow stages">
           {WORKFLOW_STEPS.map((label, i) => (
             <li key={label} className={i <= step ? "on" : ""}>
-              <button type="button" onClick={() => setStep(i)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSelection(true);
+                  setStep(i);
+                }}
+              >
                 <span className="workflow-rail-index">{String(i + 1).padStart(2, "0")}</span>
                 <span className="workflow-rail-label">{label}</span>
               </button>
@@ -67,47 +84,53 @@ export function CommunicationSection() {
 const PRODUCT_FRAMES = [
   {
     src: "/marketing/tour-command.png",
-    label: "Command",
-    caption: "Submit a brief. Agent Mesh plans specialists and routes models.",
-  },
-  {
-    src: "/marketing/tour-build.png",
-    label: "Build",
-    caption: "Compose a workflow DAG, preview dependencies, then run.",
+    label: "Tasks",
+    caption: "Submit a brief and watch Agent Mesh assemble the right specialist team.",
   },
   {
     src: "/marketing/tour-work.png",
-    label: "Work",
-    caption: "Watch each agent step, costs, and hand-offs as the run progresses.",
+    label: "Runs",
+    caption: "Follow authoritative progress, hand-offs, timing, and cost as work completes.",
   },
   {
-    src: "/marketing/tour-messages.png",
-    label: "Messages",
-    caption: "Persistent agent mail and synthesized answers stay with the task.",
+    src: "/marketing/tour-agents.png",
+    label: "Agents",
+    caption: "Search the roster and inspect capabilities, models, and current work.",
+  },
+  {
+    src: "/marketing/tour-build.png",
+    label: "Developer tools",
+    caption: "Compose a workflow DAG and inspect agent activity when you need deeper control.",
   },
   {
     src: "/marketing/tour-settings.png",
     label: "Settings",
-    caption: "Connect free providers like Groq and Gemini, keep Free Only on.",
+    caption: "Connect providers, verify readiness, and choose your routing preferences.",
   },
 ] as const;
 
 export function WorkspaceSection() {
   const [frame, setFrame] = useState(0);
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
+  const [sectionRef, active] = useElementActivity<HTMLElement>();
+  const [manualSelection, setManualSelection] = useState(false);
+  const automaticallyAdvanced = useRef(false);
 
   useEffect(() => {
-    if (reduce) {
+    if (reduce || !active || manualSelection || automaticallyAdvanced.current) {
       return;
     }
-    const id = window.setInterval(() => setFrame((n) => (n + 1) % PRODUCT_FRAMES.length), 3200);
-    return () => window.clearInterval(id);
-  }, [reduce]);
+    const timer = window.setTimeout(() => {
+      automaticallyAdvanced.current = true;
+      setFrame((current) => (current + 1) % PRODUCT_FRAMES.length);
+    }, 3_200);
+    return () => window.clearTimeout(timer);
+  }, [active, manualSelection, reduce]);
 
   const current = PRODUCT_FRAMES[frame]!;
 
   return (
-    <section className="mkt-section" id="workspace">
+    <section ref={sectionRef} className="mkt-section" id="workspace">
       <SectionAmbient variant="veil" />
       <div className="mkt-grid">
         <Reveal>
@@ -129,7 +152,10 @@ export function WorkspaceSection() {
                   role="tab"
                   aria-selected={index === frame}
                   className={index === frame ? "on" : ""}
-                  onClick={() => setFrame(index)}
+                  onClick={() => {
+                    setManualSelection(true);
+                    setFrame(index);
+                  }}
                 >
                   {item.label}
                 </button>

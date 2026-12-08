@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useElementActivity, usePrefersReducedMotion } from "@/hooks/usePageMotion";
 import { COMM_EDGES, OFFICE_AGENTS, type OfficeAgentId } from "@/lib/design/agents";
 
 /** Hub centers — every edge meets the same point on each agent (the hub). */
@@ -27,32 +27,35 @@ type Props = {
 };
 
 export function AgentNetwork({ interactive = true, dark = false, className = "" }: Props) {
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
+  const [networkRef, visible] = useElementActivity<HTMLDivElement>();
   const [active, setActive] = useState<OfficeAgentId>("builder");
   const [pulse, setPulse] = useState(0);
   const [selected, setSelected] = useState<OfficeAgentId | null>(null);
+  const automaticallyAdvanced = useRef(false);
 
   useEffect(() => {
-    if (reduce) {
+    if (reduce || !visible || automaticallyAdvanced.current) {
       return;
     }
-    const id = window.setInterval(() => {
+    const timer = window.setTimeout(() => {
+      automaticallyAdvanced.current = true;
       setPulse((n) => n + 1);
       setActive((prev) => {
         const ids = OFFICE_AGENTS.map((a) => a.id);
         const i = ids.indexOf(prev);
         return ids[(i + 1) % ids.length]!;
       });
-    }, 2800);
-    return () => window.clearInterval(id);
-  }, [reduce]);
+    }, 2_800);
+    return () => window.clearTimeout(timer);
+  }, [reduce, visible]);
 
   const edge = useMemo(() => COMM_EDGES[pulse % COMM_EDGES.length]!, [pulse]);
   const selectedAgent = OFFICE_AGENTS.find((a) => a.id === selected) ?? null;
   const activeAgent = OFFICE_AGENTS.find((a) => a.id === active) ?? null;
 
   return (
-    <div className={`agent-network ${dark ? "dark" : ""} ${className}`.trim()}>
+    <div ref={networkRef} className={`agent-network ${dark ? "dark" : ""} ${className}`.trim()}>
       <div className="agent-network-stage">
         <svg
           className="agent-network-svg"
@@ -82,14 +85,11 @@ export function AgentNetwork({ interactive = true, dark = false, className = "" 
             return (
               <g key={`hub-${agent.id}`}>
                 {isActive && !reduce && (
-                  <motion.circle
+                  <circle
                     cx={pos.x}
                     cy={pos.y}
                     r={3.2}
                     className="net-hub-ring"
-                    initial={{ opacity: 0.55, scale: 0.7 }}
-                    animate={{ opacity: [0.45, 0.15, 0.45], scale: [0.85, 1.15, 0.85] }}
-                    transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
                     style={{ transformOrigin: `${pos.x}px ${pos.y}px` }}
                   />
                 )}
@@ -103,22 +103,33 @@ export function AgentNetwork({ interactive = true, dark = false, className = "" 
             );
           })}
           {!reduce && (
-            <motion.circle
+            <circle
               key={pulse}
               r={0.9}
               className="net-packet"
-              initial={{
-                cx: POSITIONS[edge.from].x,
-                cy: POSITIONS[edge.from].y,
-                opacity: 0,
-              }}
-              animate={{
-                cx: POSITIONS[edge.to].x,
-                cy: POSITIONS[edge.to].y,
-                opacity: [0, 1, 1, 0],
-              }}
-              transition={{ duration: 1.6, ease: "easeInOut" }}
-            />
+              cx={POSITIONS[edge.from].x}
+              cy={POSITIONS[edge.from].y}
+            >
+              <animate
+                attributeName="cx"
+                values={`${POSITIONS[edge.from].x};${POSITIONS[edge.to].x}`}
+                dur="1.6s"
+                fill="freeze"
+              />
+              <animate
+                attributeName="cy"
+                values={`${POSITIONS[edge.from].y};${POSITIONS[edge.to].y}`}
+                dur="1.6s"
+                fill="freeze"
+              />
+              <animate
+                attributeName="opacity"
+                values="0;1;1;0"
+                keyTimes="0;0.18;0.78;1"
+                dur="1.6s"
+                fill="freeze"
+              />
+            </circle>
           )}
         </svg>
 
@@ -171,7 +182,7 @@ export function AgentNetwork({ interactive = true, dark = false, className = "" 
         )}
       </div>
 
-      <p className="net-message" aria-live="polite">
+      <p className="net-message">
         <span className="net-message-active">
           Active · {activeAgent?.name ?? "Agent"}
         </span>

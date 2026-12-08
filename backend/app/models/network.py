@@ -11,7 +11,20 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Identity,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -146,6 +159,11 @@ class NetworkEventRecord(Base):
     __tablename__ = "network_events"
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=new_uuid)
+    # Database-assigned insertion order. PostgreSQL's ``now()`` is transaction-scoped,
+    # so several lifecycle events committed atomically can share a timestamp; UUIDv4 is
+    # random and therefore cannot be used as a semantic replay tie-breaker. EventLog
+    # serialises writers per workflow so allocation order is also commit-visible order.
+    sequence: Mapped[int] = mapped_column(BigInteger, Identity(), nullable=False)
     event_type: Mapped[str] = mapped_column(String(40), nullable=False)
     actor_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     workflow_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
@@ -155,6 +173,8 @@ class NetworkEventRecord(Base):
     )
 
     __table_args__ = (
+        UniqueConstraint("sequence", name="uq_network_events_sequence"),
         Index("ix_network_events_workflow_created", "workflow_id", "created_at"),
+        Index("ix_network_events_workflow_sequence", "workflow_id", "sequence"),
         Index("ix_network_events_type", "event_type"),
     )

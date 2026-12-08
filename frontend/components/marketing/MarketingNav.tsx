@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Menu, X } from "lucide-react";
 
 import { BrandWordmark } from "@/components/BrandLogo";
@@ -17,7 +17,16 @@ const LINKS = [
 export function MarketingNav() {
   const [scrolled, setScrolled] = useState(false);
   const [open, setOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileNavRef = useRef<HTMLElement>(null);
   const authed = useWorkspaceAuthed();
+
+  const closeMobileNavigation = useCallback((restoreFocus = true) => {
+    setOpen(false);
+    if (restoreFocus) {
+      window.requestAnimationFrame(() => menuButtonRef.current?.focus());
+    }
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 24);
@@ -25,6 +34,25 @@ export function MarketingNav() {
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    const focusFrame = window.requestAnimationFrame(() => {
+      mobileNavRef.current?.querySelector<HTMLElement>("a[href], button:not(:disabled)")?.focus();
+    });
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeMobileNavigation();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.cancelAnimationFrame(focusFrame);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [closeMobileNavigation, open]);
 
   return (
     <header className={`mkt-nav ${scrolled ? "mkt-nav-scrolled" : ""}`}>
@@ -54,18 +82,25 @@ export function MarketingNav() {
             </>
           )}
           <button
+            ref={menuButtonRef}
             type="button"
             className="mkt-nav-menu"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
+            aria-controls="mobile-marketing-navigation"
+            onClick={() => (open ? closeMobileNavigation() : setOpen(true))}
           >
-            {open ? <X size={20} /> : <Menu size={20} />}
+            {open ? <X size={20} aria-hidden /> : <Menu size={20} aria-hidden />}
           </button>
         </div>
       </div>
       {open && (
-        <div className="mkt-nav-drawer" role="dialog" aria-label="Mobile navigation">
+        <nav
+          ref={mobileNavRef}
+          id="mobile-marketing-navigation"
+          className="mkt-nav-drawer"
+          aria-label="Mobile navigation"
+        >
           {LINKS.map((link) => (
             <a key={link.href} href={link.href} onClick={() => setOpen(false)}>
               {link.label}
@@ -86,7 +121,7 @@ export function MarketingNav() {
               </Link>
             </>
           )}
-        </div>
+        </nav>
       )}
     </header>
   );

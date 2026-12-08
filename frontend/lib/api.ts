@@ -16,8 +16,12 @@ import type {
   ProviderStatus,
   RoutingPolicy,
   RoutingStrategy,
+  NetworkEvent,
+  WorkflowStreamEvent,
   WorkflowView,
 } from "./types";
+import { getSupabaseBrowserClient } from "./supabase/client";
+import { isSupabaseConfigured } from "./supabase/config";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
@@ -115,18 +119,52 @@ export function describeErrorDetail(detail: unknown): string {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  return requestAttempt<T>(path, init, true);
+}
+
+async function authenticationHeaders(): Promise<Record<string, string>> {
+  if (isSupabaseConfigured()) {
+    const supabase = getSupabaseBrowserClient();
+    if (!supabase) {
+      return {};
+    }
+    const { data, error } = await supabase.auth.getSession();
+    if (error) {
+      throw new ApiError("Could not read the Supabase session", 401);
+    }
+    return data.session?.access_token
+      ? { Authorization: `Bearer ${data.session.access_token}` }
+      : {};
+  }
+
   const session = getSessionToken();
+  return session
+    ? { Authorization: `Bearer ${session}` }
+    : { "X-Operator-Id": getOperatorId() };
+}
+
+async function requestAttempt<T>(
+  path: string,
+  init: RequestInit | undefined,
+  canRefresh: boolean,
+): Promise<T> {
+  const authHeaders = await authenticationHeaders();
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
     headers: {
       "Content-Type": "application/json",
-      ...(session
-        ? { Authorization: `Bearer ${session}` }
-        : { "X-Operator-Id": getOperatorId() }),
+      ...authHeaders,
       ...(init?.headers ?? {}),
     },
   });
+  if (response.status === 401 && canRefresh && isSupabaseConfigured()) {
+    const supabase = getSupabaseBrowserClient();
+    const { data } = (await supabase?.auth.refreshSession()) ?? { data: { session: null } };
+    if (data.session) {
+      return requestAttempt<T>(path, init, false);
+    }
+  }
   if (!response.ok) {
     let detail = response.statusText;
     try {
@@ -195,10 +233,20 @@ export async function loginWithPassword(input: {
   return result.user;
 }
 
+export async function getCurrentUser(): Promise<SignedInUser> {
+  return request<SignedInUser>("/api/v1/auth/me");
+}
+
 export async function logoutSession(): Promise<void> {
   try {
     await request<void>("/api/v1/auth/logout", { method: "POST" });
+  } catch {
+    // Supabase owns the browser session. A stale/unreachable API must not trap the
+    // user in the UI when they explicitly request local sign-out.
   } finally {
+    if (isSupabaseConfigured()) {
+      await getSupabaseBrowserClient()?.auth.signOut({ scope: "local" });
+    }
     clearWorkspaceAuth();
   }
 }
@@ -342,9 +390,9 @@ export async function submitGenerativeTask(body: {
   request: string;
   max_cost_usd: number | null;
 }): Promise<WorkflowView> {
-  // Synchronous: the backend designs a bespoke team and runs it to completion, so the
-  // returned workflow is already finished (no polling needed).
-  return request<WorkflowView>("/api/v1/tasks/generative", {
+  // The durable workflow shell is returned before team design starts. Progress arrives
+  // on the authenticated workflow event stream below.
+  return request<WorkflowView>("/api/v1/tasks/generative?wait=false", {
     method: "POST",
     body: JSON.stringify({ request: body.request, max_cost_usd: body.max_cost_usd }),
   });
@@ -366,6 +414,210 @@ export async function listWorkflows(limit = 50): Promise<WorkflowView[]> {
 
 export async function getWorkflow(id: string): Promise<WorkflowView> {
   return request<WorkflowView>(`/api/v1/workflows/${id}`);
+}
+
+type WorkflowEventStreamOptions = {
+  signal?: AbortSignal;
+  after?: string | null;
+};
+
+type RawWorkflowStreamFrame = {
+  event?: NetworkEvent | null;
+  workflow?: WorkflowView;
+};
+
+/**
+ * Read authenticated server-sent workflow updates.
+ *
+ * Native EventSource cannot attach the Supabase bearer token, so this uses fetch and
+ * parses the event stream incrementally. The generator ends when the server closes the
+ * terminal stream and throws when a live stream is interrupted, allowing the caller to
+ * reconnect with the last yielded cursor.
+ */
+export async function* streamWorkflowEvents(
+  workflowId: string,
+  options: WorkflowEventStreamOptions = {},
+): AsyncGenerator<WorkflowStreamEvent, void, void> {
+  const response = await openWorkflowEventStream(workflowId, options, true);
+  if (!response.body) {
+    throw new ApiError("Live workflow updates are unavailable in this browser", 502);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      buffer += decoder.decode(value, { stream: !done });
+
+      let boundary = nextSseBoundary(buffer);
+      while (boundary) {
+        const block = buffer.slice(0, boundary.index);
+        buffer = buffer.slice(boundary.index + boundary.length);
+        const event = parseWorkflowSseBlock(block);
+        if (event) {
+          yield event;
+        }
+        boundary = nextSseBoundary(buffer);
+      }
+
+      if (done) {
+        const trailing = parseWorkflowSseBlock(buffer);
+        if (trailing) {
+          yield trailing;
+        }
+        return;
+      }
+    }
+  } finally {
+    try {
+      await reader.cancel();
+    } catch {
+      // The server may already have closed a terminal stream.
+    }
+    reader.releaseLock();
+  }
+}
+
+async function openWorkflowEventStream(
+  workflowId: string,
+  options: WorkflowEventStreamOptions,
+  canRefresh: boolean,
+): Promise<Response> {
+  const authHeaders = await authenticationHeaders();
+  const query = new URLSearchParams();
+  if (options.after) {
+    query.set("after", options.after);
+  }
+  const suffix = query.size > 0 ? `?${query.toString()}` : "";
+  const response = await fetch(
+    `${API_BASE}/api/v1/workflows/${encodeURIComponent(workflowId)}/events${suffix}`,
+    {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+      signal: options.signal,
+      headers: {
+        Accept: "text/event-stream",
+        ...(options.after ? { "Last-Event-ID": options.after } : {}),
+        ...authHeaders,
+      },
+    },
+  );
+
+  if (response.status === 401 && canRefresh && isSupabaseConfigured()) {
+    const supabase = getSupabaseBrowserClient();
+    const { data } = (await supabase?.auth.refreshSession()) ?? { data: { session: null } };
+    if (data.session) {
+      return openWorkflowEventStream(workflowId, options, false);
+    }
+  }
+  if (!response.ok) {
+    throw await apiErrorFromResponse(response);
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.toLowerCase().includes("text/event-stream")) {
+    throw new ApiError("The server did not provide a workflow event stream", 502);
+  }
+  return response;
+}
+
+async function apiErrorFromResponse(response: Response): Promise<ApiError> {
+  let detail = response.statusText;
+  try {
+    const body = (await response.json()) as { detail?: unknown };
+    if (body.detail !== undefined) {
+      detail = describeErrorDetail(body.detail);
+    }
+  } catch {
+    // The status text remains the useful fallback when a proxy returns HTML or no body.
+  }
+  return new ApiError(detail || "Workflow stream request failed", response.status);
+}
+
+function nextSseBoundary(buffer: string): { index: number; length: number } | null {
+  const candidates = [
+    { index: buffer.indexOf("\r\n\r\n"), length: 4 },
+    { index: buffer.indexOf("\n\n"), length: 2 },
+    { index: buffer.indexOf("\r\r"), length: 2 },
+  ].filter((candidate) => candidate.index >= 0);
+  if (candidates.length === 0) {
+    return null;
+  }
+  return candidates.reduce((earliest, candidate) =>
+    candidate.index < earliest.index ? candidate : earliest,
+  );
+}
+
+function parseWorkflowSseBlock(block: string): WorkflowStreamEvent | null {
+  if (!block.trim()) {
+    return null;
+  }
+
+  let id: string | null = null;
+  let eventType = "message";
+  const dataLines: string[] = [];
+  for (const line of block.split(/\r\n|\r|\n/)) {
+    if (!line || line.startsWith(":")) {
+      continue;
+    }
+    const colon = line.indexOf(":");
+    const field = colon < 0 ? line : line.slice(0, colon);
+    let value = colon < 0 ? "" : line.slice(colon + 1);
+    if (value.startsWith(" ")) {
+      value = value.slice(1);
+    }
+    if (field === "data") {
+      dataLines.push(value);
+    } else if (field === "event") {
+      eventType = value || "message";
+    } else if (field === "id" && !value.includes("\0")) {
+      id = value || null;
+    }
+  }
+  if (dataLines.length === 0) {
+    return null;
+  }
+
+  let frame: RawWorkflowStreamFrame;
+  try {
+    frame = JSON.parse(dataLines.join("\n")) as RawWorkflowStreamFrame;
+  } catch {
+    throw new ApiError("The workflow event stream returned malformed data", 502);
+  }
+  if (!frame || typeof frame !== "object" || !isWorkflowView(frame.workflow)) {
+    throw new ApiError("The workflow event stream returned an invalid snapshot", 502);
+  }
+  const networkEvent = isNetworkEvent(frame.event) ? frame.event : null;
+  return {
+    id: id ?? networkEvent?.id ?? null,
+    event_type: eventType === "message" ? (networkEvent?.event_type ?? eventType) : eventType,
+    event: networkEvent,
+    workflow: frame.workflow,
+  };
+}
+
+function isWorkflowView(value: unknown): value is WorkflowView {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const candidate = value as Partial<WorkflowView>;
+  return (
+    typeof candidate.id === "string" &&
+    typeof candidate.status === "string" &&
+    Array.isArray(candidate.nodes) &&
+    Array.isArray(candidate.edges)
+  );
+}
+
+function isNetworkEvent(value: unknown): value is NetworkEvent {
+  if (!value || typeof value !== "object") {
+    return false;
+  }
+  const candidate = value as Partial<NetworkEvent>;
+  return typeof candidate.id === "string" && typeof candidate.event_type === "string";
 }
 
 export async function cancelWorkflow(id: string): Promise<WorkflowView> {

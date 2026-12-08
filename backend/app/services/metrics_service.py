@@ -8,6 +8,8 @@ aggregates it.
 
 from __future__ import annotations
 
+from collections import Counter
+
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,7 +21,7 @@ class MetricsRepository:
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    async def summary(self) -> dict[str, object]:
+    async def summary(self, owner_id: str) -> dict[str, object]:
         totals = await self._session.execute(
             select(
                 func.coalesce(func.sum(ExecutionRecord.cost_usd), 0.0),
@@ -27,10 +29,19 @@ class MetricsRepository:
                 func.coalesce(func.sum(ExecutionRecord.output_tokens), 0),
                 func.count(ExecutionRecord.id),
             )
+            .select_from(ExecutionRecord)
+            .join(WorkflowNodeRecord, ExecutionRecord.node_id == WorkflowNodeRecord.id)
+            .join(WorkflowRecord, WorkflowNodeRecord.workflow_id == WorkflowRecord.id)
+            .where(WorkflowRecord.owner_id == owner_id)
         )
         cost, input_tokens, output_tokens, attempts = totals.one()
 
-        workflow_count = await self._session.scalar(select(func.count(WorkflowRecord.id))) or 0
+        workflow_count = (
+            await self._session.scalar(
+                select(func.count(WorkflowRecord.id)).where(WorkflowRecord.owner_id == owner_id)
+            )
+            or 0
+        )
 
         slowest_row = (
             await self._session.execute(
@@ -43,6 +54,8 @@ class MetricsRepository:
                     ExecutionRecord.model_id,
                 )
                 .join(WorkflowNodeRecord, ExecutionRecord.node_id == WorkflowNodeRecord.id)
+                .join(WorkflowRecord, WorkflowNodeRecord.workflow_id == WorkflowRecord.id)
+                .where(WorkflowRecord.owner_id == owner_id)
                 .order_by(ExecutionRecord.latency_ms.desc())
                 .limit(1)
             )
@@ -52,21 +65,40 @@ class MetricsRepository:
             await self._session.execute(
                 select(WorkflowNodeRecord.agent_id, func.count(ExecutionRecord.id))
                 .join(WorkflowNodeRecord, ExecutionRecord.node_id == WorkflowNodeRecord.id)
-                .where(ExecutionRecord.attempt > 1)
+                .join(WorkflowRecord, WorkflowNodeRecord.workflow_id == WorkflowRecord.id)
+                .where(
+                    ExecutionRecord.attempt > 1,
+                    WorkflowRecord.owner_id == owner_id,
+                )
                 .group_by(WorkflowNodeRecord.agent_id)
             )
         ).all()
 
-        failing_rows = (
+        provider_rows = (
             await self._session.execute(
-                select(ExecutionRecord.provider_id, func.count(ExecutionRecord.id))
-                .where(
-                    ExecutionRecord.status != ExecutionStatus.SUCCEEDED,
-                    ExecutionRecord.provider_id.is_not(None),
+                select(
+                    ExecutionRecord.model_calls,
+                    ExecutionRecord.provider_id,
+                    ExecutionRecord.status,
                 )
-                .group_by(ExecutionRecord.provider_id)
+                .join(WorkflowNodeRecord, ExecutionRecord.node_id == WorkflowNodeRecord.id)
+                .join(WorkflowRecord, WorkflowNodeRecord.workflow_id == WorkflowRecord.id)
+                .where(WorkflowRecord.owner_id == owner_id)
             )
         ).all()
+
+        failing_providers: Counter[str] = Counter()
+        for model_calls, provider_id, execution_status in provider_rows:
+            if model_calls:
+                for call in model_calls:
+                    provider = call.get("provider") if isinstance(call, dict) else None
+                    call_status = call.get("status") if isinstance(call, dict) else None
+                    if isinstance(provider, str) and call_status != ExecutionStatus.SUCCEEDED.value:
+                        failing_providers[provider] += 1
+            elif provider_id and execution_status != ExecutionStatus.SUCCEEDED:
+                # Rows written before model-call attribution was introduced retain
+                # their legacy outer-attempt semantics.
+                failing_providers[provider_id] += 1
 
         slowest: dict[str, object] | None = None
         if slowest_row is not None:
@@ -90,7 +122,5 @@ class MetricsRepository:
             },
             "slowest_agent": slowest,
             "retry_counts": {agent_id: int(count) for agent_id, count in retry_rows},
-            "failing_providers": {
-                provider: int(count) for provider, count in failing_rows if provider
-            },
+            "failing_providers": dict(failing_providers),
         }

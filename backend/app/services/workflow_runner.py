@@ -30,6 +30,7 @@ from app.models.network import AgentPresenceRecord
 from app.models.workflow import WorkflowNodeRecord, WorkflowRecord
 from app.providers.registry import ProviderRegistry
 from app.services.factory import build_orchestration_service
+from app.services.generative_service import GenerativeOrchestrator, PendingGenerativeWorkflow
 from app.services.orchestration_service import PreparedWorkflow
 from app.services.workflow_repository import WorkflowRepository
 
@@ -110,6 +111,10 @@ class WorkflowRunner:
     def start(self, prepared: PreparedWorkflow) -> None:
         self._spawn(prepared.workflow_id, self._execute(prepared))
 
+    def start_generative(self, pending: PendingGenerativeWorkflow) -> None:
+        """Design and execute a committed bespoke workflow off the request thread."""
+        self._spawn(pending.workflow_id, self._execute_generative(pending))
+
     def start_resume(self, workflow_id: uuid.UUID) -> None:
         self._spawn(workflow_id, self._resume(workflow_id))
 
@@ -129,6 +134,68 @@ class WorkflowRunner:
             return False
         return True
 
+    async def recover_interrupted(self) -> int:
+        """Requeue durable work left by the previous single runner process.
+
+        The database remains the source of truth. Cancellation requests are completed
+        instead of cleared; every other pending/running workflow is resumed from its
+        persisted graph and completed-node state. This deployment must have one active
+        runner unless a lease/queue is introduced (see the Settings guardrail).
+        """
+        async with self._session_factory() as session:
+            rows = (
+                await session.execute(
+                    select(
+                        WorkflowRecord.id,
+                        WorkflowRecord.task_id,
+                        WorkflowRecord.cancel_requested,
+                    ).where(
+                        WorkflowRecord.status.in_((WorkflowStatus.PENDING, WorkflowStatus.RUNNING))
+                    )
+                )
+            ).all()
+            repository = WorkflowRepository(session)
+            recoverable: list[uuid.UUID] = []
+            workflow_ids = [workflow_id for workflow_id, _, _ in rows]
+            for workflow_id, task_id, cancel_requested in rows:
+                if cancel_requested:
+                    await repository.cancel_unfinished_nodes(workflow_id)
+                    await repository.finish_workflow(
+                        workflow_id,
+                        WorkflowStatus.CANCELLED,
+                        error="cancelled on request",
+                    )
+                    await repository.set_task_status(task_id, TaskStatus.CANCELLED)
+                else:
+                    recoverable.append(workflow_id)
+
+            if workflow_ids:
+                affected_agents = select(WorkflowNodeRecord.agent_id).where(
+                    WorkflowNodeRecord.workflow_id.in_(workflow_ids)
+                )
+                await session.execute(
+                    update(AgentPresenceRecord)
+                    .where(AgentPresenceRecord.agent_id.in_(affected_agents))
+                    .values(
+                        status=AgentRuntimeStatus.IDLE,
+                        current_task=None,
+                        waiting_for=None,
+                        sending_to=None,
+                        detail="idle after workflow recovery",
+                    )
+                )
+            await repository.commit()
+
+        for workflow_id in recoverable:
+            self.start_resume(workflow_id)
+        if rows:
+            logger.info(
+                "interrupted_workflows_recovered",
+                requeued=len(recoverable),
+                cancelled=len(rows) - len(recoverable),
+            )
+        return len(recoverable)
+
     async def shutdown(self) -> None:
         """Stop tracking in-flight runs on process shutdown.
 
@@ -146,6 +213,10 @@ class WorkflowRunner:
 
     def _spawn(self, workflow_id: uuid.UUID, coroutine: Coroutine[Any, Any, None]) -> None:
         if workflow_id in self._tasks:
+            # Callers construct the coroutine before entering this method. Close the
+            # duplicate explicitly so a double-click/recovery race does not leak an
+            # unawaited coroutine and its captured resources.
+            coroutine.close()
             logger.info("workflow_already_running", workflow_id=str(workflow_id))
             return
         # A reference is kept until completion; without one the event loop is free to
@@ -165,16 +236,45 @@ class WorkflowRunner:
             except Exception as exc:
                 await self._record_crash(session, prepared.workflow_id, prepared.task_id, exc)
 
+    async def _execute_generative(self, pending: PendingGenerativeWorkflow) -> None:
+        async with self._session_factory() as session:
+            repository = WorkflowRepository(session)
+            service = GenerativeOrchestrator(session, self._providers, self._settings, repository)
+            try:
+                await service.run_pending(pending)
+            except asyncio.CancelledError:
+                logger.info(
+                    "generative_workflow_abandoned",
+                    workflow_id=str(pending.workflow_id),
+                )
+                raise
+            except Exception as exc:
+                await self._record_crash(session, pending.workflow_id, pending.task_id, exc)
+
     async def _resume(self, workflow_id: uuid.UUID) -> None:
         async with self._session_factory() as session:
-            service = build_orchestration_service(session, self._providers, self._settings)
+            task_id: uuid.UUID | None = None
             try:
+                repository = WorkflowRepository(session)
+                workflow = await repository.get_workflow(workflow_id)
+                task_id = workflow.task_id
+                if bool((workflow.selection or {}).get("generated")) and not workflow.nodes:
+                    generative = GenerativeOrchestrator(
+                        session, self._providers, self._settings, repository
+                    )
+                    pending = await generative.pending_from_workflow(workflow_id)
+                    await repository.prepare_resume(workflow_id)
+                    await repository.commit()
+                    await generative.run_pending(pending)
+                    return
+
+                service = build_orchestration_service(session, self._providers, self._settings)
                 await service.resume(workflow_id)
             except asyncio.CancelledError:
                 logger.info("workflow_run_cancelled", workflow_id=str(workflow_id))
                 raise
             except Exception as exc:
-                await self._record_crash(session, workflow_id, None, exc)
+                await self._record_crash(session, workflow_id, task_id, exc)
 
     @staticmethod
     async def _record_crash(

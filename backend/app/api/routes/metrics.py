@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Response
 from pydantic import BaseModel, Field
 
-from app.api.dependencies import SessionDep
+from app.api.dependencies import OperatorDep, SessionDep
 from app.core.metrics import process_metrics
 from app.services.metrics_service import MetricsRepository
 
@@ -31,7 +31,7 @@ class SlowestAgent(BaseModel):
 class MetricsSummary(BaseModel):
     """Answers the operator questions from durable execution records.
 
-    Public until Sprint 9 authentication lands.
+    Every aggregate is scoped to the authenticated operator.
     """
 
     workflow_count: int
@@ -44,8 +44,8 @@ class MetricsSummary(BaseModel):
 
 
 @api_router.get("", response_model=MetricsSummary, summary="Cost and reliability summary")
-async def metrics_summary(session: SessionDep) -> MetricsSummary:
-    payload = await MetricsRepository(session).summary()
+async def metrics_summary(session: SessionDep, operator: OperatorDep) -> MetricsSummary:
+    payload = await MetricsRepository(session).summary(operator.id)
     return MetricsSummary.model_validate(payload)
 
 

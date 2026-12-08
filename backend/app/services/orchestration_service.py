@@ -8,6 +8,7 @@ tested and replaced independently.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from app.core.logging import get_logger
@@ -23,6 +24,7 @@ from app.orchestration.selection import (
     UnknownAgentsError,
 )
 from app.providers.registry import ProviderRegistry
+from app.schemas.agent import AgentDefinition
 from app.schemas.memory import DecisionCreate
 from app.schemas.workflow import TaskRequest, WorkflowPlan
 from app.services.model_pins import apply_routing_to_plan, model_id_from_parameters
@@ -73,7 +75,7 @@ class ClarificationNeededError(UnservableRequestError):
     """Raised instead of spawning agents when the brief does not say what is wanted."""
 
 
-def _require_clear_brief(request: TaskRequest) -> None:
+def require_clear_brief(request: TaskRequest) -> None:
     # Follow-ups lean on the thread ("now add tests") and an explicit roster says what
     # should run, so only a fresh, auto-routed brief is checked.
     fresh_auto_brief = request.parent_workflow_id is None and not request.agent_ids
@@ -128,6 +130,9 @@ class OrchestrationService:
         engine: WorkflowEngine,
         repository: WorkflowRepository,
         providers: ProviderRegistry | None = None,
+        generative_engine_factory: (
+            Callable[[dict[str, AgentDefinition]], WorkflowEngine] | None
+        ) = None,
     ) -> None:
         self._analyser = analyser
         self._selector = selector
@@ -135,6 +140,7 @@ class OrchestrationService:
         self._engine = engine
         self._repository = repository
         self._providers = providers
+        self._generative_engine_factory = generative_engine_factory
 
     async def submit(
         self, request: TaskRequest, *, owner_id: str = "operator"
@@ -157,7 +163,7 @@ class OrchestrationService:
         # Capability analysis sees only the follow-up text: the prior result belongs in
         # the agents' objectives (what to build on), not in the selection signal, where a
         # large earlier payload could over-activate desks.
-        _require_clear_brief(request)
+        require_clear_brief(request)
         analysis = await self._analyser.analyse(request.request)
         self._validate_routing_models(request)
 
@@ -241,9 +247,20 @@ class OrchestrationService:
         plan = await self._repository.load_plan(workflow_id)
         await self._repository.prepare_resume(workflow_id)
         results, skipped, attempts = await self._repository.completed_state(workflow_id)
-        state = restore_run(workflow_id, plan, results, skipped, attempts)
+        state = restore_run(
+            workflow_id,
+            plan,
+            results,
+            skipped,
+            attempts,
+            total_cost_usd=workflow.total_cost_usd,
+        )
 
-        budget = workflow.task.max_cost_usd if workflow.task is not None else None
+        # Generated runs persist their resolved cap because a default can change between
+        # deploys. Registered runs retain the original nullable task-level semantics.
+        budget = workflow.effective_budget_usd
+        if budget is None and workflow.task is not None:
+            budget = workflow.task.max_cost_usd
         logger.info(
             "workflow_resumed",
             workflow_id=str(workflow_id),
@@ -251,9 +268,18 @@ class OrchestrationService:
             already_skipped=sorted(skipped),
         )
 
-        run = await self._engine.run(
-            workflow_id, workflow.task_id, plan, budget_usd=budget, run=state
-        )
+        engine = self._engine
+        generated_agents = await self._repository.load_generated_agents(workflow_id)
+        if generated_agents:
+            if self._generative_engine_factory is None:
+                raise RuntimeError(
+                    "generated workflow cannot resume without a generative engine factory"
+                )
+            engine = self._generative_engine_factory(
+                {agent.id: agent for agent in generated_agents}
+            )
+
+        run = await engine.run(workflow_id, workflow.task_id, plan, budget_usd=budget, run=state)
         refreshed = await self._repository.get_workflow(workflow_id)
         return OrchestrationResult(workflow=refreshed, run=run)
 
@@ -411,7 +437,7 @@ class OrchestrationService:
         Exposed so a user can see which agents a request would activate, and the most
         it could cost, before committing to the spend.
         """
-        _require_clear_brief(request)
+        require_clear_brief(request)
         analysis = await self._analyser.analyse(request.request)
         self._validate_routing_models(request)
         try:

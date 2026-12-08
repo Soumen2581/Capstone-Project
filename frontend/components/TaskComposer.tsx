@@ -16,6 +16,8 @@ export function TaskComposer({
   busy,
   offlineDemo,
   noModels,
+  providerLoading,
+  providerError,
   onConfigure,
   onCheckAgain,
   advancedOpen,
@@ -39,12 +41,15 @@ export function TaskComposer({
   freeOnlyBlocked,
   onSubmit,
   compact = false,
+  bespokeTeam = false,
 }: {
   request: string;
   onRequest: (value: string) => void;
   busy: boolean;
   offlineDemo: boolean;
   noModels: boolean;
+  providerLoading: boolean;
+  providerError: boolean;
   onConfigure: () => void;
   onCheckAgain: () => void;
   advancedOpen: boolean;
@@ -68,11 +73,18 @@ export function TaskComposer({
   freeOnlyBlocked: string | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   compact?: boolean;
+  bespokeTeam?: boolean;
 }) {
   const roster = pickAgents ? selectedAgents : agents.map((agent) => agent.id);
   const formRef = useRef<HTMLFormElement>(null);
+  const submitBlock = bespokeTeam ? null : freeOnlyBlocked;
   const canSubmit =
-    !busy && request.trim().length >= 3 && !noModels && !freeOnlyBlocked;
+    !busy &&
+    !providerLoading &&
+    !providerError &&
+    request.trim().length >= 3 &&
+    !noModels &&
+    !submitBlock;
 
   const onBriefKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) {
@@ -88,43 +100,64 @@ export function TaskComposer({
     <section className={`panel composer-hero ${compact ? "composer-compact" : ""}`}>
       {!compact && (
         <>
-          <h2 className="composer-title">Command</h2>
+          <h2 className="composer-title">What should your team accomplish?</h2>
           <p className="muted" style={{ margin: 0 }}>
-            {`Describe the outcome you need. Agent Mesh selects specialists, routes models, and returns one synthesized result${offlineDemo ? " (offline simulation until a provider is connected)." : "."}`}
+            {`Describe the outcome you need. Agent Mesh creates up to three specialists plus a synthesizer and returns one finished result${offlineDemo ? " (offline simulation until a provider is connected)." : "."}`}
           </p>
         </>
       )}
 
-      {noModels && (
-        <div className="banner warn">
-          No free AI model is currently available.
+      {providerLoading && (
+        <p className="banner info" role="status">
+          Checking available AI providers…
+        </p>
+      )}
+
+      {providerError && (
+        <div className="banner warn" role="alert">
+          Provider status couldn’t be loaded. Check the API connection, then try again.
           <div className="form-row" style={{ marginTop: 8 }}>
             <button type="button" className="px-btn" onClick={onCheckAgain}>
               Check again
             </button>
             <button type="button" className="px-btn primary" onClick={onConfigure}>
-              Configure provider
+              Open settings
             </button>
           </div>
         </div>
       )}
 
-      {offlineDemo && !noModels && (
+      {noModels && !providerError && (
+        <div className="banner warn">
+          Connect an AI provider to start a task.
+          <div className="form-row" style={{ marginTop: 8 }}>
+            <button type="button" className="px-btn" onClick={onCheckAgain}>
+              Check again
+            </button>
+            <button type="button" className="px-btn primary" onClick={onConfigure}>
+              Open settings
+            </button>
+          </div>
+        </div>
+      )}
+
+      {offlineDemo && !noModels && !providerError && (
         <p className="banner warn">
-          Offline simulation is active. Connect a provider in Settings for live models.
+          Offline simulation — connect a provider in Settings for live model results.
         </p>
       )}
 
-      {freeOnlyBlocked && <p className="banner warn">{freeOnlyBlocked}</p>}
+      {submitBlock && <p className="banner warn">{submitBlock}</p>}
 
       <form
         ref={formRef}
         onSubmit={onSubmit}
         className="task-form"
         data-testid="command-form"
+        aria-busy={busy}
       >
         <label className="field">
-          <span className="visually-hidden">Brief</span>
+          <span>{compact ? "Follow-up" : "Task brief"}</span>
           <textarea
             className="composer-input"
             data-testid="request-input"
@@ -134,30 +167,48 @@ export function TaskComposer({
             rows={compact ? 2 : 4}
             required
             minLength={3}
-            placeholder={compact ? "Message Agent Mesh…" : "Describe your task…"}
-            disabled={noModels}
+            aria-describedby="task-brief-hint"
+            aria-invalid={request.trim().length > 0 && request.trim().length < 3}
+            placeholder={
+              compact
+                ? "Send a follow-up…"
+                : "Describe the outcome, context, and format you want…"
+            }
+            disabled={busy || noModels || providerLoading || providerError}
           />
         </label>
-        {!noModels && request.trim().length < 3 && (
-          <p className="meta" data-testid="brief-hint" role="status">
+        {!noModels && !providerLoading && !providerError && (
+          <p
+            className="meta"
+            id="task-brief-hint"
+            data-testid="brief-hint"
+            role={request.trim().length < 3 ? "status" : undefined}
+          >
             {request.trim().length === 0
-              ? "Enter a brief to start: describe the task and what you want back."
-              : "The brief is too short. Use at least 3 characters."}
+              ? compact
+                ? "Ask a follow-up or request a revision."
+                : "Enter a brief to start: describe the task and what you want back."
+              : request.trim().length < 3
+                ? `${compact ? "The follow-up" : "The brief"} is too short. Use at least 3 characters.`
+                : "Press Enter to submit. Use Shift+Enter for a new line."}
           </p>
         )}
 
         {!compact && (
-          <div className="examples">
-            {EXAMPLES.map((example) => (
-              <button
-                key={example}
-                type="button"
-                className="chip-btn"
-                onClick={() => onRequest(example)}
-              >
-                {example}
-              </button>
-            ))}
+          <div className="example-prompts">
+            <p className="examples-label">Try an example</p>
+            <div className="examples">
+              {EXAMPLES.map((example) => (
+                <button
+                  key={example}
+                  type="button"
+                  className="chip-btn"
+                  onClick={() => onRequest(example)}
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -168,96 +219,93 @@ export function TaskComposer({
             data-testid="assign-work"
             disabled={!canSubmit}
           >
-            {busy ? "Starting…" : compact ? "Send" : "Start task"}
+            {busy ? (compact ? "Sending…" : "Creating team…") : compact ? "Send" : "Start task"}
           </button>
-          <button type="button" className="advanced-toggle" onClick={onToggleAdvanced}>
-            {advancedOpen ? "Hide advanced" : "Advanced"}
+          <button
+            type="button"
+            className="advanced-toggle"
+            aria-expanded={advancedOpen}
+            aria-controls="task-composer-advanced"
+            onClick={onToggleAdvanced}
+          >
+            {advancedOpen
+              ? bespokeTeam
+                ? "Hide run settings"
+                : "Hide advanced"
+              : bespokeTeam
+                ? "Run settings"
+                : "Advanced"}
           </button>
-          <span className="meta">Agents: Auto · Models: Auto</span>
+          <span className="meta">
+            {bespokeTeam
+              ? "Bespoke team · Up to 3 specialists + synthesizer"
+              : "Agents: Auto · Models: Auto"}
+          </span>
         </div>
 
         {advancedOpen && (
-          <div className="advanced-panel">
-            <fieldset className="picker">
-              <legend>Agents</legend>
-              <label className="check">
-                <input
-                  type="checkbox"
-                  data-testid="pick-agents"
-                  checked={pickAgents}
-                  onChange={(event) => onPickAgents(event.target.checked)}
-                />
-                Pick agents (otherwise auto-select)
-              </label>
-              {pickAgents && (
-                <div className="picker-grid" style={{ marginTop: 8 }}>
-                  {agents.map((agent) => (
-                    <label key={agent.id} className="check">
-                      <input
-                        type="checkbox"
-                        data-testid={`agent-${agent.id}`}
-                        checked={selectedAgents.includes(agent.id)}
-                        onChange={() => onToggleAgent(agent.id)}
-                      />
-                      {agent.name}
-                    </label>
-                  ))}
-                </div>
-              )}
-            </fieldset>
+          <div className="advanced-panel" id="task-composer-advanced">
+            {!bespokeTeam && (
+              <>
+                <fieldset className="picker">
+                  <legend>Agents</legend>
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      data-testid="pick-agents"
+                      checked={pickAgents}
+                      onChange={(event) => onPickAgents(event.target.checked)}
+                    />
+                    Pick agents (otherwise auto-select)
+                  </label>
+                  {pickAgents && (
+                    <div className="picker-grid" style={{ marginTop: 8 }}>
+                      {agents.map((agent) => (
+                        <label key={agent.id} className="check">
+                          <input
+                            type="checkbox"
+                            data-testid={`agent-${agent.id}`}
+                            checked={selectedAgents.includes(agent.id)}
+                            onChange={() => onToggleAgent(agent.id)}
+                          />
+                          {agent.name}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </fieldset>
 
-            <fieldset className="picker">
-              <legend>Routing</legend>
-              <div className="mail-tabs" role="radiogroup" aria-label="Routing strategy">
-                {(
-                  [
-                    ["auto", "Auto"],
-                    ["one", "One"],
-                    ["mixed", "Mixed"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    role="radio"
-                    aria-checked={routingStrategy === value}
-                    className={`mail-tab ${routingStrategy === value ? "on" : ""}`}
-                    onClick={() => onRoutingStrategy(value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              {routingStrategy === "one" && (
-                <label className="field" style={{ marginTop: 8 }}>
-                  <span>Shared model</span>
-                  <select
-                    value={sharedModel}
-                    onChange={(event) => onSharedModel(event.target.value)}
-                    required
-                  >
-                    <option value="">Select a model…</option>
-                    {modelOptions.map((option) => (
-                      <option key={option.id} value={option.id}>
-                        {option.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              {routingStrategy === "mixed" && (
-                <div className="model-rows" style={{ marginTop: 8 }}>
-                  {(pickAgents
-                    ? agents.filter((agent) => selectedAgents.includes(agent.id))
-                    : agents
-                  ).map((agent) => (
-                    <label key={agent.id} className="field model-row">
-                      <span>{agent.name}</span>
-                      <select
-                        value={modelOverrides[agent.id] ?? ""}
-                        onChange={(event) => onModelOverride(agent.id, event.target.value)}
+                <fieldset className="picker">
+                  <legend>Routing</legend>
+                  <div className="mail-tabs" role="radiogroup" aria-label="Routing strategy">
+                    {(
+                      [
+                        ["auto", "Auto"],
+                        ["one", "One"],
+                        ["mixed", "Mixed"],
+                      ] as const
+                    ).map(([value, label]) => (
+                      <button
+                        key={value}
+                        type="button"
+                        role="radio"
+                        aria-checked={routingStrategy === value}
+                        className={`mail-tab ${routingStrategy === value ? "on" : ""}`}
+                        onClick={() => onRoutingStrategy(value)}
                       >
-                        <option value="">Default</option>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  {routingStrategy === "one" && (
+                    <label className="field" style={{ marginTop: 8 }}>
+                      <span>Shared model</span>
+                      <select
+                        value={sharedModel}
+                        onChange={(event) => onSharedModel(event.target.value)}
+                        required
+                      >
+                        <option value="">Select a model…</option>
                         {modelOptions.map((option) => (
                           <option key={option.id} value={option.id}>
                             {option.label}
@@ -265,21 +313,46 @@ export function TaskComposer({
                         ))}
                       </select>
                     </label>
-                  ))}
-                  {roster.length === 0 && <p className="muted">Select agents first.</p>}
-                </div>
-              )}
-            </fieldset>
+                  )}
+                  {routingStrategy === "mixed" && (
+                    <div className="model-rows" style={{ marginTop: 8 }}>
+                      {(pickAgents
+                        ? agents.filter((agent) => selectedAgents.includes(agent.id))
+                        : agents
+                      ).map((agent) => (
+                        <label key={agent.id} className="field model-row">
+                          <span>{agent.name}</span>
+                          <select
+                            value={modelOverrides[agent.id] ?? ""}
+                            onChange={(event) => onModelOverride(agent.id, event.target.value)}
+                          >
+                            <option value="">Default</option>
+                            {modelOptions.map((option) => (
+                              <option key={option.id} value={option.id}>
+                                {option.label}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      ))}
+                      {roster.length === 0 && <p className="muted">Select agents first.</p>}
+                    </div>
+                  )}
+                </fieldset>
+              </>
+            )}
 
             <div className="form-row">
-              <label className="check">
-                <input
-                  type="checkbox"
-                  checked={requireApproval}
-                  onChange={(event) => onRequireApproval(event.target.checked)}
-                />
-                Pause before code changes
-              </label>
+              {!bespokeTeam && (
+                <label className="check">
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(event) => onRequireApproval(event.target.checked)}
+                  />
+                  Pause before code changes
+                </label>
+              )}
               <label className="field compact">
                 <span>Budget (USD)</span>
                 <input

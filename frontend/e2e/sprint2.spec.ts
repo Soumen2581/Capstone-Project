@@ -1,18 +1,58 @@
 import { expect, test } from "@playwright/test";
-import { grantWorkspaceAccess } from "./auth";
+import { grantWorkspaceAccess, mockReadyDemoProvider } from "./auth";
+
+function completedDemoWorkflow(request: string) {
+  const now = new Date().toISOString();
+  return {
+    id: "20000000-0000-4000-8000-000000000001",
+    task_id: "20000000-0000-4000-8000-000000000002",
+    status: "completed",
+    request,
+    nodes: [
+      {
+        id: "20000000-0000-4000-8000-000000000003",
+        key: "generalist",
+        agent_id: "gen-smoke-generalist",
+        agent_name: "Generalist",
+        objective: "Return one friendly greeting.",
+        status: "completed",
+        satisfies: [],
+        requires_approval: false,
+        skip_reason: null,
+        join_policy: "all",
+        feedback_target: null,
+        attempts: 1,
+        result: { summary: "Hello." },
+        executions: [],
+        approval: null,
+      },
+    ],
+    edges: [],
+    selection: { generated: true },
+    total_cost_usd: 0,
+    final_result: { answer: "Hello." },
+    error: null,
+    cancel_requested: false,
+    created_at: now,
+    started_at: now,
+    completed_at: now,
+  };
+}
 
 /**
- * Sprint 2 UI coverage for Build tab, DAG surface, and login page.
+ * Sprint 2 UI coverage for developer tools, Runs, and login.
  */
 test.beforeEach(async ({ page }) => {
   await grantWorkspaceAccess(page);
+  await mockReadyDemoProvider(page);
 });
 
 test.describe("Sprint 2 office surfaces", () => {
-  test("Build tab shows the workflow builder palette", async ({ page }) => {
+  test("Developer tools exposes the workflow builder palette", async ({ page }) => {
     await page.goto("/office");
     await expect(page.getByTestId("office-tabs")).toBeVisible({ timeout: 30_000 });
 
+    await page.getByRole("button", { name: "Developer tools" }).click();
     await page.getByTestId("tab-build").click();
     await expect(page.getByTestId("workflow-builder")).toBeVisible();
     await expect(page.getByTestId("builder-request")).toBeVisible();
@@ -22,19 +62,25 @@ test.describe("Sprint 2 office surfaces", () => {
     await expect(page.getByTestId("builder-run")).toBeDisabled();
   });
 
-  test("Work tab exposes a DAG surface after a demo run starts", async ({ page }) => {
+  test("Runs exposes a DAG surface after a demo run starts", async ({ page }) => {
+    const brief = "Sprint 2 DAG smoke: say hello once.";
+    await page.route("**/api/v1/tasks/generative?wait=false", (route) =>
+      route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify(completedDemoWorkflow(brief)),
+      }),
+    );
     await page.goto("/office");
     await expect(page.getByTestId("command-form")).toBeVisible({ timeout: 30_000 });
 
     await page.getByTestId("tab-command").click();
-    await page.getByRole("button", { name: "Advanced" }).click();
-    await page.getByTestId("pick-agents").check();
-    await page.getByTestId("agent-general-agent").check();
-    await page.getByTestId("request-input").fill("Sprint 2 DAG smoke: say hello once.");
+    await page.getByTestId("request-input").fill(brief);
 
     const submitted = page.waitForResponse(
       (response) =>
-        response.request().method() === "POST" && /\/api\/v1\/tasks(\?|$)/.test(response.url()),
+        response.request().method() === "POST" &&
+        /\/api\/v1\/tasks\/generative(\?|$)/.test(response.url()),
     );
     await page.getByTestId("assign-work").click();
     expect((await submitted).ok()).toBe(true);
@@ -43,7 +89,7 @@ test.describe("Sprint 2 office surfaces", () => {
     await expect(page.getByTestId("workflow-dag")).toBeVisible({ timeout: 30_000 });
     await expect(page.getByTestId("workflow-status")).toHaveAttribute(
       "data-status",
-      /completed|failed|cancelled|running|queued/,
+      /completed|failed|cancelled|running|pending/,
       { timeout: 90_000 },
     );
   });

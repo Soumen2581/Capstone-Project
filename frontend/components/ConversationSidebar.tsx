@@ -27,7 +27,7 @@ function statusTone(status: WorkflowStatus): string {
   return "";
 }
 
-function useNarrowChatRail(breakpoint = 900) {
+function useNarrowChatRail(breakpoint = 960) {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
     const media = window.matchMedia(`(max-width: ${breakpoint}px)`);
@@ -44,11 +44,13 @@ export function ConversationSidebar({
   activeId,
   onSelect,
   onNew,
+  disabled = false,
 }: {
   conversations: WorkflowView[];
   activeId: string | null;
   onSelect: (id: string) => void;
   onNew: () => void;
+  disabled?: boolean;
 }) {
   const narrow = useNarrowChatRail();
   // Phones/tablets start collapsed so the thread has room; desktop starts open.
@@ -58,12 +60,12 @@ export function ConversationSidebar({
 
   if (minimized) {
     return (
-      <aside className="chat-sidebar panel chat-sidebar-min" aria-label="Conversations">
+      <aside className="chat-sidebar panel chat-sidebar-min" aria-label="Tasks">
         <button
           type="button"
           className="sidebar-toggle chat-sidebar-expand"
-          aria-label="Expand chats"
-          title="Expand chats"
+          aria-label="Expand tasks"
+          title="Expand tasks"
           onClick={() => {
             if (narrow) {
               setExpandedOnNarrow(true);
@@ -73,25 +75,39 @@ export function ConversationSidebar({
           }}
         >
           <PanelLeftOpen size={16} />
+          <span className="chat-min-expand-label">Recent tasks</span>
         </button>
-        <button type="button" className="chat-min-new" onClick={onNew} title="New chat">
-          +
+        <button
+          type="button"
+          className="chat-min-new"
+          onClick={onNew}
+          title="New task"
+          aria-label="New task"
+          disabled={disabled}
+        >
+          <span aria-hidden>+</span>
+          <span className="chat-min-new-label">New task</span>
         </button>
       </aside>
     );
   }
 
   return (
-    <aside className="chat-sidebar panel" aria-label="Conversations">
+    <aside className="chat-sidebar panel" aria-label="Tasks">
       <div className="chat-sidebar-head">
-        <button type="button" className="px-btn primary chat-new" onClick={onNew}>
-          New chat
+        <button
+          type="button"
+          className="px-btn primary chat-new"
+          onClick={onNew}
+          disabled={disabled}
+        >
+          New task
         </button>
         <button
           type="button"
           className="sidebar-toggle chat-sidebar-minimize"
-          aria-label="Minimize chats"
-          title="Minimize chats"
+          aria-label="Minimize tasks"
+          title="Minimize tasks"
           onClick={() => {
             if (narrow) {
               setExpandedOnNarrow(false);
@@ -103,10 +119,10 @@ export function ConversationSidebar({
           <PanelLeftClose size={16} />
         </button>
       </div>
-      <h2 className="chat-sidebar-label">Chats</h2>
+      <h2 className="chat-sidebar-label">Recent tasks</h2>
       {conversations.length === 0 && (
         <p className="muted" style={{ padding: "0 4px", margin: 0 }}>
-          Your conversations will show up here.
+          Completed and in-progress tasks will show up here.
         </p>
       )}
       <ul className="chat-history">
@@ -115,6 +131,8 @@ export function ConversationSidebar({
             <button
               type="button"
               className={`chat-history-item ${activeId === item.id ? "on" : ""}`}
+              aria-current={activeId === item.id ? "true" : undefined}
+              disabled={disabled}
               onClick={() => {
                 onSelect(item.id);
                 if (narrow) {

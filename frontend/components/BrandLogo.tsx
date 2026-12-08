@@ -44,10 +44,10 @@ export function BrandLogo({
     <img
       src={BRAND_MARK_SRC}
       alt=""
+      aria-hidden="true"
       width={size}
       height={size}
       className={`brand-logo brand-logo-mark ${className}`.trim()}
-      title={title}
       decoding="async"
       style={{ width: size, height: size, objectFit: "contain" }}
     />
