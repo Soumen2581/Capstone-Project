@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import cast
 
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -19,13 +20,16 @@ from app.models.workflow import ExecutionRecord, TaskRecord, WorkflowNodeRecord
 from app.orchestration.capability_analysis import HeuristicCapabilityAnalyser
 from app.orchestration.planner import WorkflowPlanner
 from app.orchestration.selection import AgentSelector
-from app.providers.fake import FakeProvider
+from app.providers.base import estimate_tokens
+from app.providers.fake import FAKE_MODELS, FakeProvider
 from app.providers.registry import ProviderRegistry
+from app.schemas.agent import AgentLimits, ModelPreference, RetryPolicy
+from app.schemas.execution import AgentInput, TokenUsage
 from app.schemas.workflow import TaskRequest, WorkflowEdge, WorkflowNode, WorkflowPlan
-from app.services.agent_executor import AgentExecutor
+from app.services.agent_executor import AgentExecutor, ExecutionContext
 from app.services.orchestration_service import OrchestrationService, UnservableRequestError
 from app.services.workflow_repository import WorkflowRepository
-from app.workflows.engine import WorkflowEngine
+from app.workflows.engine import WorkflowEngine, WorkflowRun, restore_run
 
 SECURITY_FINDINGS = {
     "findings": [{"severity": "high", "issue": "Hardcoded API key", "file": "config.py"}],
@@ -298,6 +302,77 @@ async def test_budget_is_consumed_across_nodes(seeded_session: AsyncSession) -> 
     assert run.status is WorkflowStatus.FAILED
 
 
+async def test_billable_outer_retry_reduces_agent_and_workflow_budgets(
+    seeded_session: AsyncSession,
+) -> None:
+    """A failed completion cannot receive a fresh cap on the next outer attempt."""
+    base_agent = await DatabaseAgentRegistry(seeded_session).get("security-agent")
+    model = FAKE_MODELS[0]
+    invalid_text = json.dumps({"score": 1})
+
+    for budget_scope in ("agent", "workflow"):
+        provider = FakeProvider(models=(model,))
+        provider.queue_response(invalid_text)
+        provider.queue_json(SECURITY_FINDINGS)
+        executor = AgentExecutor(ProviderRegistry([provider]))
+        preference = ModelPreference(
+            preferred_model=model.id,
+            preferred_provider=model.provider,
+            min_context_tokens=1_000,
+            max_output_tokens=256,
+        )
+        provisional_agent = base_agent.model_copy(
+            update={
+                "model_preference": preference,
+                "limits": AgentLimits(timeout_seconds=30.0, max_cost_usd=1.0),
+                "retry_policy": RetryPolicy(
+                    max_attempts=2,
+                    initial_backoff_seconds=0.0,
+                ),
+            }
+        )
+        agent_input = AgentInput(
+            task_id=uuid.uuid4(),
+            node_key=f"{budget_scope}-budget",
+            agent_id=provisional_agent.id,
+            objective="Audit the repository",
+        )
+        first_request = executor._build_request(provisional_agent, agent_input, model)
+        first_estimate = provider.estimate_cost(first_request)
+        first_usage = TokenUsage(
+            input_tokens=estimate_tokens(first_request.system_prompt + first_request.user_prompt),
+            output_tokens=estimate_tokens(invalid_text),
+        )
+        first_cost = model.cost_for(first_usage)
+        cap = first_estimate + first_cost / 2
+
+        agent = provisional_agent.model_copy(
+            update={
+                "limits": AgentLimits(
+                    timeout_seconds=30.0,
+                    max_cost_usd=cap if budget_scope == "agent" else 1.0,
+                )
+            }
+        )
+        context = ExecutionContext(remaining_budget_usd=cap if budget_scope == "workflow" else None)
+        engine = WorkflowEngine(
+            DatabaseAgentRegistry(seeded_session),
+            executor,
+            WorkflowRepository(seeded_session),
+        )
+        state = WorkflowRun(workflow_id=uuid.uuid4(), status=WorkflowStatus.RUNNING)
+
+        outputs = await engine._attempt_node(agent, agent_input, context, state)
+
+        assert [output.status for output in outputs] == [
+            ExecutionStatus.INVALID_OUTPUT,
+            ExecutionStatus.BUDGET_EXCEEDED,
+        ]
+        assert outputs[0].cost_usd == first_cost
+        assert outputs[1].cost_usd == 0
+        assert len(provider.requests) == 1
+
+
 async def test_every_attempt_is_recorded(seeded_session: AsyncSession) -> None:
     provider = FakeProvider()
     provider.queue_json(SECURITY_FINDINGS)
@@ -516,3 +591,20 @@ def test_workflow_run_reports_completed_nodes() -> None:
     run = WorkflowRun(workflow_id=uuid.uuid4(), status=WorkflowStatus.RUNNING)
 
     assert run.completed_nodes == ()
+
+
+def test_restore_run_preserves_durable_spend() -> None:
+    plan = two_node_plan()
+    workflow_id = uuid.uuid4()
+
+    run = restore_run(
+        workflow_id,
+        plan,
+        {"security": cast(dict[str, object], SECURITY_FINDINGS)},
+        {},
+        {"security": 1},
+        total_cost_usd=0.123456,
+    )
+
+    assert run.total_cost_usd == 0.123456
+    assert run.outputs["security"].cost_usd == 0.0

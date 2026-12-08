@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import {
   applyTheme,
@@ -38,8 +45,16 @@ function subscribe(onChange: () => void) {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const preference = useSyncExternalStore(subscribe, getStoredThemePreference, serverPreference);
+  const firstCommit = useRef(true);
 
   useEffect(() => {
+    // The inline boot script has already applied the stored theme before paint.
+    // During hydration useSyncExternalStore briefly exposes the dark server
+    // snapshot; writing it here would overwrite a stored light preference.
+    if (firstCommit.current) {
+      firstCommit.current = false;
+      return;
+    }
     applyTheme(preference);
   }, [preference]);
 

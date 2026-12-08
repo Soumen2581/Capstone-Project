@@ -1,8 +1,9 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentDrawer } from "@/components/AgentDrawer";
+import { AgentDirectory } from "@/components/AgentDirectory";
 import { AgentRegistryPanel } from "@/components/AgentRegistryPanel";
 import { AgentStrip } from "@/components/AgentStrip";
 import { AppShell, type NavTab } from "@/components/AppShell";
@@ -10,10 +11,12 @@ import { ChatThread } from "@/components/ChatThread";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
 import { MessagesPanel } from "@/components/MessagesPanel";
 import { OfficeAuthGate } from "@/components/OfficeAuthGate";
-import { SettingsPanel } from "@/components/SettingsPanel";
+import { SettingsPanel, type ProviderFeedback } from "@/components/SettingsPanel";
 import { TaskComposer } from "@/components/TaskComposer";
+import { UsageBillingPanel } from "@/components/UsageBillingPanel";
 import { WorkflowBuilder } from "@/components/WorkflowBuilder";
 import { WorkflowProgress } from "@/components/WorkflowProgress";
+import { useWorkflowStream } from "@/hooks/useWorkflowStream";
 import {
   ApiError,
   cancelWorkflow,
@@ -63,11 +66,38 @@ import type {
   ProviderStatus,
   RoutingPolicy,
   RoutingStrategy,
+  WorkflowStreamEvent,
   WorkflowView,
 } from "@/lib/types";
 import { TERMINAL_STATUSES } from "@/lib/types";
 
 type MailFolder = "inbox" | "sent" | "archive";
+
+const CONNECTION_ERROR =
+  "Couldn’t reach the Agent Mesh API. Check that the service is running, then try again.";
+const SESSION_ERROR = "Your workspace session needs to be refreshed. Sign in again to reconnect.";
+const OFFICE_REFRESH_INTERVAL_MS = 10_000;
+const OFFICE_POLL_TABS = new Set<NavTab>(["home", "agents", "messages"]);
+
+function workspaceError(cause: unknown, fallback: string): string {
+  if (cause instanceof ApiError && cause.status === 401) {
+    return SESSION_ERROR;
+  }
+  if (cause instanceof Error) {
+    return cause.message === "Failed to fetch" ? CONNECTION_ERROR : cause.message;
+  }
+  return fallback;
+}
+
+function writeWorkflowToUrl(workflowId: string | null): void {
+  const url = new URL(window.location.href);
+  if (workflowId) {
+    url.searchParams.set("workflow", workflowId);
+  } else {
+    url.searchParams.delete("workflow");
+  }
+  window.history.replaceState(window.history.state, "", url);
+}
 
 export default function OfficePage() {
   return (
@@ -86,10 +116,12 @@ function OfficeWorkspace() {
   const [mailFolder, setMailFolder] = useState<MailFolder>("inbox");
   const [memory, setMemory] = useState<MemoryView[]>([]);
   const [deskArtifacts, setDeskArtifacts] = useState<ArtifactView[]>([]);
+  const [agentDetailsLoading, setAgentDetailsLoading] = useState(false);
   const [request, setRequest] = useState("");
   const [requireApproval, setRequireApproval] = useState(false);
   const [maxCost, setMaxCost] = useState("");
   const [actor, setActor] = useState("operator");
+  const [submitting, setSubmitting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [workflow, setWorkflow] = useState<WorkflowView | null>(null);
@@ -98,9 +130,15 @@ function OfficeWorkspace() {
   const [threadHistory, setThreadHistory] = useState<WorkflowView[]>([]);
   const [agents, setAgents] = useState<AgentSummary[]>([]);
   const [registry, setRegistry] = useState<AgentSummary[]>([]);
+  const [registryLoadState, setRegistryLoadState] = useState<
+    "idle" | "loading" | "ready" | "error"
+  >("idle");
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const [registryBusy, setRegistryBusy] = useState<string | null>(null);
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [providerLoadState, setProviderLoadState] = useState<"loading" | "ready" | "error">(
+    "loading",
+  );
   const [pickAgents, setPickAgents] = useState(false);
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
   const [routingStrategy, setRoutingStrategy] = useState<RoutingStrategy>("auto");
@@ -115,6 +153,7 @@ function OfficeWorkspace() {
   const [providerKeys, setProviderKeys] = useState<Record<string, string>>({});
   const [providerBusy, setProviderBusy] = useState<string | null>(null);
   const [providerMessage, setProviderMessage] = useState<string | null>(null);
+  const [providerFeedback, setProviderFeedback] = useState<ProviderFeedback | null>(null);
   const [limits, setLimits] = useState<OperatorLimits | null>(null);
   const [freeOnly, setFreeOnlyState] = useState(true);
   const [advancedComposer, setAdvancedComposer] = useState(false);
@@ -124,11 +163,9 @@ function OfficeWorkspace() {
   const [showMsgDev, setShowMsgDev] = useState(false);
   const [conversations, setConversations] = useState<WorkflowView[]>([]);
   const [, setComposerMode] = useState<"new" | "followup">("new");
-  // Level 3: design a bespoke team of specialists for the request instead of routing to
-  // the fixed roster. Runs synchronously and is standalone (not part of a chat thread).
-  const [generative, setGenerative] = useState(false);
-
-
+  const [pendingTaskBrief, setPendingTaskBrief] = useState<string | null>(null);
+  const restoredWorkflow = useRef(false);
+  const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     setActor(getOperatorId());
     setFreeOnlyState(getFreeOnly());
@@ -145,8 +182,11 @@ function OfficeWorkspace() {
   const refreshOffice = useCallback(async () => {
     try {
       setOffice(await getOffice());
+      setError((current) =>
+        current === CONNECTION_ERROR || current === SESSION_ERROR ? null : current,
+      );
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to load office");
+      setError(workspaceError(cause, "Failed to load the workspace"));
     }
   }, []);
 
@@ -158,34 +198,122 @@ function OfficeWorkspace() {
     }
   }, []);
 
+  const handleStreamWorkflow = useCallback(
+    (next: WorkflowView, event: WorkflowStreamEvent | null) => {
+      setWorkflow((current) => (current?.id === next.id ? next : current));
+      setConversations((current) => {
+        const withoutCurrent = current.filter((item) => item.id !== next.id);
+        return [next, ...withoutCurrent].slice(0, 50);
+      });
+      if (
+        TERMINAL_STATUSES.has(next.status) ||
+        event?.event?.event_type === "team_designed"
+      ) {
+        void refreshConversations();
+      }
+    },
+    [refreshConversations],
+  );
+
+  const liveStream = useWorkflowStream({
+    workflowId: workflow?.id ?? null,
+    initialWorkflow: workflow,
+    enabled: Boolean(workflow && !TERMINAL_STATUSES.has(workflow.status)),
+    onWorkflow: handleStreamWorkflow,
+  });
+
   useEffect(() => {
     const immediate = window.setTimeout(() => {
-      void refreshOffice();
       void refreshLimits();
       void refreshConversations();
     }, 0);
-    const timer = window.setInterval(() => {
-      void refreshOffice();
-    }, 2000);
     return () => {
       window.clearTimeout(immediate);
-      window.clearInterval(timer);
     };
-  }, [refreshOffice, refreshLimits, refreshConversations]);
+  }, [refreshLimits, refreshConversations]);
+
+  useEffect(() => {
+    if (!OFFICE_POLL_TABS.has(tab)) {
+      return;
+    }
+
+    let stopped = false;
+    let inFlight = false;
+    let timer: number | null = null;
+
+    const clearTimer = () => {
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+    };
+    const schedule = () => {
+      clearTimer();
+      if (!stopped && document.visibilityState === "visible") {
+        timer = window.setTimeout(() => void refresh(), OFFICE_REFRESH_INTERVAL_MS);
+      }
+    };
+    const refresh = async () => {
+      if (stopped || inFlight || document.visibilityState !== "visible") {
+        return;
+      }
+      inFlight = true;
+      try {
+        await refreshOffice();
+      } finally {
+        inFlight = false;
+        schedule();
+      }
+    };
+    const resume = () => {
+      clearTimer();
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        resume();
+      } else {
+        clearTimer();
+      }
+    };
+
+    void refresh();
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("focus", resume);
+    return () => {
+      stopped = true;
+      clearTimer();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("focus", resume);
+    };
+  }, [refreshOffice, tab]);
 
   useEffect(() => {
     let cancelled = false;
-    void Promise.all([listAgents(), listProviders(), getRoutingPolicy()])
-      .then(([nextAgents, nextProviders, policy]) => {
+    void listProviders()
+      .then((nextProviders) => {
+        if (!cancelled) {
+          setProviders(nextProviders);
+          setProviderLoadState("ready");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProviderLoadState("error");
+        }
+      });
+    void Promise.all([listAgents(), getRoutingPolicy()])
+      .then(([nextAgents, policy]) => {
         if (!cancelled) {
           setAgents(nextAgents);
-          setProviders(nextProviders);
           setRoutingPolicy(policy);
         }
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : "Failed to load agents");
+          setError(workspaceError(cause, "Failed to load agents and providers"));
         }
       });
     return () => {
@@ -198,9 +326,14 @@ function OfficeWorkspace() {
       setMailbox(null);
       setMemory([]);
       setDeskArtifacts([]);
+      setAgentDetailsLoading(false);
       return;
     }
     let cancelled = false;
+    setAgentDetailsLoading(true);
+    setMailbox(null);
+    setMemory([]);
+    setDeskArtifacts([]);
     void Promise.all([
       getMailbox(selected),
       getMemory(selected),
@@ -215,35 +348,18 @@ function OfficeWorkspace() {
       })
       .catch((cause: unknown) => {
         if (!cancelled) {
-          setError(cause instanceof Error ? cause.message : "Failed to load desk");
+          setError(workspaceError(cause, "Failed to load the agent workspace"));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setAgentDetailsLoading(false);
         }
       });
     return () => {
       cancelled = true;
     };
   }, [selected]);
-
-  useEffect(() => {
-    if (!workflow || TERMINAL_STATUSES.has(workflow.status)) {
-      if (workflow && TERMINAL_STATUSES.has(workflow.status)) {
-        void refreshConversations();
-      }
-      return;
-    }
-    const timer = window.setInterval(() => {
-      void getWorkflow(workflow.id)
-        .then((next) => {
-          setWorkflow(next);
-          if (TERMINAL_STATUSES.has(next.status)) {
-            void refreshConversations();
-          }
-        })
-        .catch((cause: unknown) => {
-          setError(cause instanceof Error ? cause.message : "Failed to refresh workflow");
-        });
-    }, 750);
-    return () => window.clearInterval(timer);
-  }, [workflow, refreshConversations]);
 
   const liveProviders = useMemo(
     () => providers.filter((provider) => !provider.demo),
@@ -267,8 +383,8 @@ function OfficeWorkspace() {
     );
   }, [liveProviders, demoProviders]);
 
-  const offlineDemo = demoOnly(providers);
-  const noModels = !hasUsableModels(providers);
+  const offlineDemo = providerLoadState === "ready" && demoOnly(providers);
+  const noModels = providerLoadState === "ready" && !hasUsableModels(providers);
 
   const freeOnlyBlocked = useMemo(() => {
     if (!freeOnly || offlineDemo) {
@@ -278,65 +394,51 @@ function OfficeWorkspace() {
     if (live.length === 0) {
       return null;
     }
-    const cheap = Math.min(...live.map((m) => m.output_cost_per_million));
+    const cheap = Math.min(...live.map((model) => model.output_cost_per_million));
     const isCostly = (id: string) => {
-      const model = live.find((m) => m.id === id);
-      if (!model) {
-        return false;
-      }
-      return model.output_cost_per_million > cheap && model.output_cost_per_million > 0;
+      const model = live.find((candidate) => candidate.id === id);
+      return Boolean(
+        model && model.output_cost_per_million > cheap && model.output_cost_per_million > 0,
+      );
     };
     if (routingStrategy === "one" && sharedModel && isCostly(sharedModel)) {
       return "Free Only is on, the selected model is not the cheapest available. Choose Auto or a cheaper model in Advanced.";
     }
-    if (routingStrategy === "mixed") {
-      const costly = Object.values(modelOverrides).some((id) => isCostly(id));
-      if (costly) {
-        return "Free Only is on, a pinned model is more expensive than necessary. Switch to Auto or cheaper models.";
-      }
+    if (routingStrategy === "mixed" && Object.values(modelOverrides).some(isCostly)) {
+      return "Free Only is on, a pinned model is more expensive than necessary. Switch to Auto or cheaper models.";
     }
     return null;
   }, [freeOnly, offlineDemo, providers, routingStrategy, sharedModel, modelOverrides]);
 
-  const chosen = office?.agents.find((item) => item.agent.id === selected);
+  const chosenOffice = office?.agents.find((item) => item.agent.id === selected) ?? null;
+  const chosenAgent =
+    registry.find((agent) => agent.id === selected) ??
+    agents.find((agent) => agent.id === selected) ??
+    chosenOffice?.agent ??
+    null;
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
-    setBusy(true);
+    setSubmitting(true);
     try {
-      if (generative) {
-        // Design-a-team mode: no roster/routing choices apply; it runs synchronously and
-        // returns a finished workflow, so there is nothing to poll.
-        const budget = maxCost.trim() === "" ? null : Number(maxCost);
-        if (budget !== null && (!Number.isFinite(budget) || budget <= 0)) {
-          throw new Error("Budget must be a positive number.");
-        }
-        // Generative endpoint has no parent link yet — keep the open thread on screen
-        // and continue from a normal follow-up task so history stays one chat.
-        if (workflow) {
-          const created = await submitTask({
-            request: request.trim(),
-            max_cost_usd: budget,
-            require_approval: false,
-            agent_ids: null,
-            routing_strategy: "auto",
-            shared_model: null,
-            model_overrides: {},
-            parent_workflow_id: workflow.id,
-          });
-          setThreadHistory((history) => [...history, workflow]);
-          setWorkflow(created);
-          setComposerMode("followup");
-          setRequest("");
-          setTab("home");
-          void refreshOffice();
-          void refreshConversations();
-          return;
-        }
-        const created = await submitGenerativeTask({ request: request.trim(), max_cost_usd: budget });
+      const parsedCost = maxCost.trim() === "" ? null : Number(maxCost);
+      if (parsedCost !== null && (!Number.isFinite(parsedCost) || parsedCost <= 0)) {
+        throw new Error("Budget must be a positive number.");
+      }
+
+      // Every fresh Start task designs a bespoke team. Follow-up sends remain on the
+      // threaded endpoint until generative workflows can carry conversation context.
+      if (!workflow) {
+        const brief = request.trim();
+        setPendingTaskBrief(brief);
+        const created = await submitGenerativeTask({
+          request: brief,
+          max_cost_usd: parsedCost,
+        });
         setThreadHistory([]);
         setWorkflow(created);
+        writeWorkflowToUrl(created.id);
         setComposerMode("followup");
         setRequest("");
         setTab("home");
@@ -344,15 +446,12 @@ function OfficeWorkspace() {
         void refreshConversations();
         return;
       }
+
       if (pickAgents && selectedAgents.length === 0) {
         throw new Error("Select at least one agent, or turn off Pick agents.");
       }
       if (freeOnlyBlocked) {
         throw new Error(freeOnlyBlocked);
-      }
-      const parsedCost = maxCost.trim() === "" ? null : Number(maxCost);
-      if (parsedCost !== null && (!Number.isFinite(parsedCost) || parsedCost <= 0)) {
-        throw new Error("Budget must be a positive number.");
       }
       const roster = pickAgents ? selectedAgents : agents.map((agent) => agent.id);
       const overrides: Record<string, string> = {};
@@ -371,7 +470,7 @@ function OfficeWorkspace() {
         throw new Error("One-model routing needs a shared model.");
       }
       // Any send while a chat is open continues that chat (one thread, full history).
-      // "New chat" / "New request" clears workflow first when the operator wants a fresh one.
+      // "New task" clears the workflow first when the operator wants a fresh one.
       const parentWorkflow = workflow;
       const created = await submitTask({
         request: request.trim(),
@@ -385,6 +484,7 @@ function OfficeWorkspace() {
       });
       setThreadHistory((history) => (parentWorkflow ? [...history, parentWorkflow] : []));
       setWorkflow(created);
+      writeWorkflowToUrl(created.id);
       setComposerMode("followup");
       setRequest("");
       setTab("home");
@@ -394,11 +494,13 @@ function OfficeWorkspace() {
     } catch (cause) {
       setError(cause instanceof ApiError || cause instanceof Error ? cause.message : "Submit failed");
     } finally {
-      setBusy(false);
+      setPendingTaskBrief(null);
+      setSubmitting(false);
     }
   };
 
   const refreshRegistry = useCallback(async () => {
+    setRegistryLoadState("loading");
     try {
       const [all, enabled] = await Promise.all([
         listAgents({ includeDisabled: true }),
@@ -406,13 +508,15 @@ function OfficeWorkspace() {
       ]);
       setRegistry(all);
       setAgents(enabled);
+      setRegistryLoadState("ready");
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to load the registry");
+      setRegistryLoadState("error");
+      setError(workspaceError(cause, "Failed to load the agent directory"));
     }
   }, []);
 
   useEffect(() => {
-    if (tab !== "agents") {
+    if (tab !== "agents" && tab !== "build") {
       return;
     }
     void refreshRegistry();
@@ -431,7 +535,7 @@ function OfficeWorkspace() {
       await refreshRegistry();
       void refreshOffice();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Failed to update the agent");
+      setError(workspaceError(cause, "Failed to update the agent"));
     } finally {
       setRegistryBusy(null);
     }
@@ -478,10 +582,12 @@ function OfficeWorkspace() {
   );
 
   const refreshProviders = useCallback(async () => {
+    setProviderLoadState("loading");
     try {
       setProviders(await listProviders());
+      setProviderLoadState("ready");
     } catch {
-      /* keep prior */
+      setProviderLoadState("error");
     }
   }, []);
 
@@ -489,6 +595,7 @@ function OfficeWorkspace() {
     async (providerId: string, action: "connect" | "test" | "refresh" | "disconnect") => {
       setProviderBusy(providerId);
       setProviderMessage(null);
+      setProviderFeedback(null);
       setError(null);
       try {
         let result;
@@ -506,10 +613,24 @@ function OfficeWorkspace() {
         } else {
           result = await disconnectProvider(providerId);
         }
-        setProviderMessage(`${result.provider.label}: ${result.message}`);
+        const connectionStatus = result.provider.connection_status ?? "";
+        const failedStatus = ["auth_failed", "unavailable", "error", "disconnected"].includes(
+          connectionStatus,
+        );
+        const actionSucceeded =
+          action === "disconnect" ? true : result.provider.configured && !failedStatus;
+        setProviderFeedback({
+          providerId,
+          tone: actionSucceeded ? "success" : "error",
+          message: result.message,
+        });
         await refreshProviders();
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Provider action failed");
+        setProviderFeedback({
+          providerId,
+          tone: "error",
+          message: err instanceof Error ? err.message : "Provider action failed",
+        });
       } finally {
         setProviderBusy(null);
       }
@@ -524,9 +645,12 @@ function OfficeWorkspace() {
       try {
         const updated = await setAgentModelBinding(agentId, preferredModel);
         setAgents((current) => current.map((agent) => (agent.id === agentId ? updated : agent)));
+        setRegistry((current) =>
+          current.map((agent) => (agent.id === agentId ? updated : agent)),
+        );
         void refreshOffice();
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to update agent binding");
+        setError(workspaceError(err, "Failed to update agent binding"));
       } finally {
         setBindingBusy(null);
       }
@@ -563,16 +687,21 @@ function OfficeWorkspace() {
     [providers],
   );
 
-  const startNewChat = () => {
+  const startNewTask = () => {
     setWorkflow(null);
     setThreadHistory([]);
+    setPendingTaskBrief(null);
     setRequest("");
     setComposerMode("new");
     setAdvancedComposer(false);
     setTab("home");
+    writeWorkflowToUrl(null);
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLTextAreaElement>('[data-testid="request-input"]')?.focus();
+    });
   };
 
-  const openConversation = async (id: string) => {
+  const openConversation = useCallback(async (id: string, destination: NavTab = "home") => {
     setError(null);
     try {
       // Load the whole conversation (this turn and its ancestors) so a reopened chat
@@ -581,22 +710,49 @@ function OfficeWorkspace() {
       const last = turns.at(-1);
       if (last) {
         setThreadHistory(turns.slice(0, -1));
-        setWorkflow(last);
+        // Refresh the active turn separately so its live state is authoritative even if
+        // it changed between loading the thread and rendering the conversation.
+        setWorkflow(await getWorkflow(last.id));
       } else {
         setThreadHistory([]);
         setWorkflow(await getWorkflow(id));
       }
+      writeWorkflowToUrl(id);
       setComposerMode("followup");
       setRequest("");
-      setTab("home");
+      setTab(destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to open chat");
     }
-  };
+  }, []);
 
-  const openAgent = (agentId: string) => {
+  useEffect(() => {
+    if (restoredWorkflow.current) {
+      return;
+    }
+    restoredWorkflow.current = true;
+    const workflowId = new URL(window.location.href).searchParams.get("workflow");
+    if (workflowId) {
+      void openConversation(workflowId);
+    }
+  }, [openConversation]);
+
+  const openAgent = (agentId: string, trigger?: HTMLButtonElement) => {
+    drawerTriggerRef.current =
+      trigger ?? (document.activeElement instanceof HTMLButtonElement ? document.activeElement : null);
+    if (agentId !== selected) {
+      setMailbox(null);
+      setMemory([]);
+      setDeskArtifacts([]);
+      setAgentDetailsLoading(true);
+    }
     setSelected(agentId);
     setDrawerOpen(true);
+  };
+
+  const closeAgent = () => {
+    setDrawerOpen(false);
+    window.requestAnimationFrame(() => drawerTriggerRef.current?.focus());
   };
 
   const toggleFree = () => {
@@ -610,17 +766,68 @@ function OfficeWorkspace() {
     setOperatorId(value);
   };
 
+  const taskComposer =
+    pendingTaskBrief || (workflow && !TERMINAL_STATUSES.has(workflow.status)) ? null : (
+    <TaskComposer
+      compact={!!workflow}
+      bespokeTeam={!workflow}
+      request={request}
+      onRequest={setRequest}
+      busy={submitting || busy}
+      offlineDemo={offlineDemo}
+      noModels={noModels}
+      providerLoading={providerLoadState === "loading"}
+      providerError={providerLoadState === "error"}
+      onConfigure={() => setTab("settings")}
+      onCheckAgain={() => void refreshProviders()}
+      advancedOpen={advancedComposer}
+      onToggleAdvanced={() => setAdvancedComposer((value) => !value)}
+      pickAgents={pickAgents}
+      onPickAgents={setPickAgents}
+      agents={agents}
+      selectedAgents={selectedAgents}
+      onToggleAgent={toggleAgent}
+      routingStrategy={routingStrategy}
+      onRoutingStrategy={setRoutingStrategy}
+      sharedModel={sharedModel}
+      onSharedModel={setSharedModel}
+      modelOverrides={modelOverrides}
+      onModelOverride={(agentId, value) => {
+        setModelOverrides((current) => {
+          const next = { ...current };
+          if (!value) {
+            delete next[agentId];
+          } else {
+            next[agentId] = value;
+          }
+          return next;
+        });
+      }}
+      modelOptions={modelOptions}
+      requireApproval={requireApproval}
+      onRequireApproval={setRequireApproval}
+      maxCost={maxCost}
+      onMaxCost={setMaxCost}
+      freeOnlyBlocked={workflow ? freeOnlyBlocked : null}
+      onSubmit={(event) => void onSubmit(event)}
+      />
+    );
+
   return (
     <AppShell
       tab={tab}
       onTab={setTab}
-      onNewTask={startNewChat}
+      onNewTask={startNewTask}
+      newTaskDisabled={submitting}
+      navigationDisabled={submitting}
     >
-      {error && (
-        <p className="banner-err" role="alert">
-          {error}
-        </p>
-      )}
+      {error &&
+        !(tab === "home" && providerLoadState === "error" && error === CONNECTION_ERROR) &&
+        !(tab === "billing" && (error === CONNECTION_ERROR || error === SESSION_ERROR)) && (
+          <p className="banner-err" role="alert">
+            {error}
+          </p>
+        )}
 
       {tab === "home" && (
         <div className="workspace chat">
@@ -628,66 +835,26 @@ function OfficeWorkspace() {
             conversations={conversationTips(conversations)}
             activeId={workflow?.id ?? null}
             onSelect={(id) => void openConversation(id)}
-            onNew={startNewChat}
+            onNew={startNewTask}
+            disabled={submitting}
           />
-          <div className="chat-main">
+          <div className={`chat-main${workflow ? " has-workflow" : " is-fresh"}`}>
+            {!workflow && taskComposer}
             <ChatThread
               workflow={workflow}
               history={threadHistory}
-              busy={busy}
+              busy={submitting}
+              controlBusy={busy}
+              pendingRequest={pendingTaskBrief}
+              streamState={liveStream.state}
+              streamError={liveStream.error}
+              onCancel={() => void runControl("cancel")}
               onOpenWork={() => setTab("work")}
             />
-            <label className="chat-option muted">
-              <input
-                type="checkbox"
-                checked={generative}
-                onChange={(event) => setGenerative(event.target.checked)}
-              />
-              <span>Design a bespoke team for this task (up to 4 specialists)</span>
-            </label>
-            <TaskComposer
-              compact={!!workflow}
-              request={request}
-              onRequest={setRequest}
-              busy={busy}
-              offlineDemo={offlineDemo}
-              noModels={noModels}
-              onConfigure={() => setTab("settings")}
-              onCheckAgain={() => void refreshProviders()}
-              advancedOpen={advancedComposer}
-              onToggleAdvanced={() => setAdvancedComposer((v) => !v)}
-              pickAgents={pickAgents}
-              onPickAgents={setPickAgents}
-              agents={agents}
-              selectedAgents={selectedAgents}
-              onToggleAgent={toggleAgent}
-              routingStrategy={routingStrategy}
-              onRoutingStrategy={setRoutingStrategy}
-              sharedModel={sharedModel}
-              onSharedModel={setSharedModel}
-              modelOverrides={modelOverrides}
-              onModelOverride={(agentId, value) => {
-                setModelOverrides((current) => {
-                  const next = { ...current };
-                  if (!value) {
-                    delete next[agentId];
-                  } else {
-                    next[agentId] = value;
-                  }
-                  return next;
-                });
-              }}
-              modelOptions={modelOptions}
-              requireApproval={requireApproval}
-              onRequireApproval={setRequireApproval}
-              maxCost={maxCost}
-              onMaxCost={setMaxCost}
-              freeOnlyBlocked={freeOnlyBlocked}
-              onSubmit={(event) => void onSubmit(event)}
-            />
+            {workflow && taskComposer}
             <details className="panel" style={{ padding: "8px 12px" }}>
               <summary className="muted" style={{ cursor: "pointer" }}>
-                Agents ({office?.agents.length ?? 0})
+                Workspace roster ({office?.agents.length ?? 0})
               </summary>
               <div style={{ marginTop: 12 }}>
                 <AgentStrip
@@ -702,75 +869,88 @@ function OfficeWorkspace() {
       )}
 
       {tab === "agents" && (
-        <div className="stack-gap">
-          <AgentRegistryPanel
-            agents={registry}
-            capabilities={capabilities}
-            busyAgent={registryBusy}
-            onToggleEnabled={(agent) => void toggleAgentEnabled(agent)}
-            onEnroll={enrollNewAgent}
-          />
-          <section className="panel">
-            <h2 className="panel-title">Agent roster</h2>
-            <p className="muted">Click an agent for status, mail, and artifacts.</p>
-            <AgentStrip
-              agents={office?.agents ?? []}
-              selected={selected}
-              onSelect={openAgent}
-            />
-          </section>
-        </div>
+        <AgentDirectory
+          agents={registry}
+          officeAgents={office?.agents ?? []}
+          capabilities={capabilities}
+          busyAgent={registryBusy}
+          bindingBusy={bindingBusy}
+          loadState={registryLoadState}
+          modelOptions={modelOptions}
+          onToggleEnabled={(agent) => void toggleAgentEnabled(agent)}
+          onSaveBinding={(id, model) => void saveAgentBinding(id, model)}
+          onOpen={openAgent}
+          onRetry={() => void refreshRegistry()}
+        />
       )}
 
       {tab === "build" && (
-        <WorkflowBuilder
-          agents={agents}
-          busy={busy}
-          onPreview={(brief, agentIds) => previewPlan({ request: brief, agent_ids: agentIds })}
-          onRun={async (brief, agentIds) => {
-            setBusy(true);
-            setError(null);
-            try {
-              const created = await submitTask({
-                request: brief,
-                max_cost_usd: maxCost.trim() ? Number(maxCost) : null,
-                require_approval: requireApproval,
-                agent_ids: agentIds,
-                routing_strategy: routingStrategy,
-                shared_model: routingStrategy === "one" ? sharedModel || null : null,
-                model_overrides: routingStrategy === "mixed" ? modelOverrides : {},
-              });
-              setThreadHistory([]);
-              setWorkflow(created);
-              setComposerMode("followup");
-              setTab("work");
-              void listAgents().then(setAgents);
-              void refreshConversations();
-            } catch (cause) {
-              setError(cause instanceof Error ? cause.message : "Failed to start workflow");
-              throw cause;
-            } finally {
-              setBusy(false);
-            }
-          }}
-        />
+        <div className="stack-gap developer-workspace">
+          <WorkflowBuilder
+            agents={agents}
+            busy={busy}
+            onPreview={(brief, agentIds) => previewPlan({ request: brief, agent_ids: agentIds })}
+            onRun={async (brief, agentIds) => {
+              setBusy(true);
+              setError(null);
+              try {
+                const created = await submitTask({
+                  request: brief,
+                  max_cost_usd: maxCost.trim() ? Number(maxCost) : null,
+                  require_approval: requireApproval,
+                  agent_ids: agentIds,
+                  routing_strategy: routingStrategy,
+                  shared_model: routingStrategy === "one" ? sharedModel || null : null,
+                  model_overrides: routingStrategy === "mixed" ? modelOverrides : {},
+                });
+                setThreadHistory([]);
+                setWorkflow(created);
+                writeWorkflowToUrl(created.id);
+                setComposerMode("followup");
+                setTab("work");
+                void listAgents().then(setAgents);
+                void refreshConversations();
+              } catch (cause) {
+                setError(cause instanceof Error ? cause.message : "Failed to start workflow");
+                throw cause;
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+          <details className="panel developer-enrollment-disclosure">
+            <summary>
+              <span>
+                <strong>Custom agent enrollment</strong>
+                <small>Define schemas, capabilities, model support, and run limits.</small>
+              </span>
+            </summary>
+            <AgentRegistryPanel
+              capabilities={capabilities}
+              onEnroll={enrollNewAgent}
+            />
+          </details>
+        </div>
       )}
 
       {tab === "work" && (
         <div className="stack-gap">
           {!workflow && (
             <div className="panel empty-state">
-              <h3>No active tasks</h3>
-              <p>Start a task and your agents will appear here.</p>
-              <button type="button" className="px-btn primary" onClick={() => setTab("home")}>
-                New task
-              </button>
+              <h3>{pendingTaskBrief ? "Preparing your run" : "No run selected"}</h3>
+              <p>
+                {pendingTaskBrief
+                  ? "Your bespoke team is being created. The run will appear when it is ready."
+                  : "Use New task above or open a recent task to inspect its team and progress."}
+              </p>
             </div>
           )}
           {workflow && (
             <WorkflowProgress
               workflow={workflow}
               busy={busy}
+              streamState={liveStream.state}
+              streamError={liveStream.error}
               onControl={(action, nodeKey) => void runControl(action, nodeKey)}
               showAdvanced={advancedWorkflow}
               onToggleAdvanced={() => setAdvancedWorkflow((v) => !v)}
@@ -795,6 +975,19 @@ function OfficeWorkspace() {
         />
       )}
 
+      {tab === "billing" && (
+        <UsageBillingPanel
+          limits={limits}
+          onConnected={() =>
+            setError((current) =>
+              current === CONNECTION_ERROR || current === SESSION_ERROR ? null : current,
+            )
+          }
+          onLimitsChange={setLimits}
+          onOpenRun={(id) => void openConversation(id, "work")}
+        />
+      )}
+
       {tab === "settings" && (
         <SettingsPanel
           actor={actor}
@@ -807,6 +1000,9 @@ function OfficeWorkspace() {
           }
           providerBusy={providerBusy}
           providerMessage={providerMessage}
+          providerFeedback={providerFeedback}
+          providerLoadState={providerLoadState}
+          onRetryProviders={() => void refreshProviders()}
           onProviderAction={(id, action) => void runProviderAction(id, action)}
           agents={agents}
           modelOptions={modelOptions}
@@ -824,15 +1020,17 @@ function OfficeWorkspace() {
         />
       )}
 
-      {drawerOpen && chosen && (
+      {drawerOpen && chosenAgent && (
         <AgentDrawer
-          item={chosen}
+          agent={chosenAgent}
+          item={chosenOffice}
           mailbox={mailbox}
           memory={memory}
           artifacts={deskArtifacts}
+          loading={agentDetailsLoading}
           showAdvanced={advancedDrawer}
           onToggleAdvanced={() => setAdvancedDrawer((v) => !v)}
-          onClose={() => setDrawerOpen(false)}
+          onClose={closeAgent}
         />
       )}
     </AppShell>

@@ -3,8 +3,7 @@
 import Link from "next/link";
 
 import { AgentNetwork } from "@/components/marketing/AgentNetwork";
-import FadeContent from "@/components/react-bits/FadeContent";
-import AnimatedContent from "@/components/visuals/interactions/AnimatedContent";
+import { MarketingReveal } from "@/components/marketing/SectionReveal";
 import { AmbientBackground } from "@/components/visuals/backgrounds/AmbientBackground";
 import { BrandGradientText } from "@/components/visuals/text/BrandGradientText";
 import { BRAND_NAME, BRAND_TAGLINE } from "@/lib/brand";
@@ -20,41 +19,35 @@ export function HeroSection() {
 
       <div className="mkt-hero-stage">
         <div className="mkt-hero-copy">
-          <FadeContent trigger="mount" effect="fade" blur={false} duration={0.9} delay={0.05}>
+          <MarketingReveal trigger="mount" distance={0} duration={0.9} delay={0.05}>
             <h1 className="mkt-brand-hero">
               <BrandGradientText>{BRAND_NAME}</BrandGradientText>
             </h1>
-          </FadeContent>
+          </MarketingReveal>
 
-          <AnimatedContent
+          <MarketingReveal
             trigger="mount"
-            direction="vertical"
             distance={28}
             duration={0.85}
             delay={0.18}
-            blur={0}
           >
             <p className="mkt-display">Specialist agents. One accountable result.</p>
-          </AnimatedContent>
+          </MarketingReveal>
 
-          <AnimatedContent
+          <MarketingReveal
             trigger="mount"
-            direction="vertical"
             distance={22}
             duration={0.8}
             delay={0.32}
-            blur={0}
           >
             <p className="mkt-lede">{BRAND_TAGLINE}</p>
-          </AnimatedContent>
+          </MarketingReveal>
 
-          <AnimatedContent
+          <MarketingReveal
             trigger="mount"
-            direction="vertical"
             distance={18}
             duration={0.75}
             delay={0.46}
-            blur={0}
           >
             <div className="mkt-hero-cta">
               {authed ? (
@@ -72,19 +65,18 @@ export function HeroSection() {
                 </>
               )}
             </div>
-          </AnimatedContent>
+          </MarketingReveal>
         </div>
 
-        <FadeContent
+        <MarketingReveal
           trigger="mount"
-          effect="fade"
-          blur={false}
+          distance={0}
           duration={1.1}
           delay={0.28}
           className="mkt-hero-visual"
         >
           <AgentNetwork className="mkt-hero-network" />
-        </FadeContent>
+        </MarketingReveal>
       </div>
 
       <a href="#idea" className="mkt-scroll-cue" aria-label="Scroll to next section">

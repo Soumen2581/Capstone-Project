@@ -6,7 +6,6 @@ import {
   AmbientBackground,
   type AmbientVariant,
 } from "@/components/visuals/backgrounds/AmbientBackground";
-import FadeContent from "@/components/react-bits/FadeContent";
 
 /**
  * Subtle React Bits ambient layer for a marketing section.
@@ -43,22 +42,14 @@ export function SectionAmbient({
       className={`mkt-section-ambient${active ? " on" : ""}`}
       aria-hidden
     >
-      <FadeContent
-        trigger="scroll"
-        effect="fade"
-        blur={false}
-        duration={1.05}
-        threshold={0.2}
-        once={false}
-        className="mkt-section-ambient-fade"
-      >
+      <div className="mkt-section-ambient-fade">
         <AmbientBackground
           variant={variant}
           active={active}
           intensity="subtle"
           className="mkt-section-ambient-layer"
         />
-      </FadeContent>
+      </div>
     </div>
   );
 }

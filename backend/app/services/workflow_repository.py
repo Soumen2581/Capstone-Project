@@ -19,10 +19,12 @@ from app.core.metrics import process_metrics
 from app.domain.enums import (
     Capability,
     ExecutionStatus,
+    NetworkEventType,
     NodeStatus,
     TaskStatus,
     WorkflowStatus,
 )
+from app.messaging.store import EventLog
 from app.models.agent import AgentRecord
 from app.models.workflow import (
     AgentResultRecord,
@@ -32,6 +34,7 @@ from app.models.workflow import (
     WorkflowNodeRecord,
     WorkflowRecord,
 )
+from app.schemas.agent import AgentDefinition
 from app.schemas.execution import AgentOutput
 from app.schemas.workflow import (
     AgentSelection,
@@ -46,6 +49,10 @@ from app.schemas.workflow import (
 
 class WorkflowNotFoundError(KeyError):
     pass
+
+
+class WorkflowAlreadyPlannedError(RuntimeError):
+    """Raised when a generated team is attached to an already populated workflow."""
 
 
 class WorkflowRepository:
@@ -93,6 +100,49 @@ class WorkflowRepository:
             await self._session.flush()
 
     # ---- workflows ---------------------------------------------------------
+
+    async def create_generative_shell(
+        self,
+        task_id: uuid.UUID,
+        *,
+        effective_budget_usd: float,
+        owner_id: str = "operator",
+    ) -> WorkflowRecord:
+        """Create the durable identity for a bespoke run before team design starts.
+
+        The empty graph is intentional: it lets the API return a cancellable workflow
+        id immediately while the team designer is still making its provider call.
+        Only ``attach_generated_team`` may populate this shell.
+        """
+        selection = AgentSelection(
+            required_capabilities=(),
+            selected=(),
+            excluded={},
+            reasoning="Designing a purpose-built team",
+            generated=True,
+        )
+        workflow = WorkflowRecord(
+            task_id=task_id,
+            status=WorkflowStatus.PENDING,
+            selection=selection.model_dump(mode="json"),
+            effective_budget_usd=effective_budget_usd,
+            owner_id=owner_id,
+        )
+        self._session.add(workflow)
+        await self._session.flush()
+        events = EventLog(self._session)
+        await events.append(
+            NetworkEventType.WORKFLOW_CREATED,
+            workflow_id=workflow.id,
+            payload={"kind": "generative", "status": WorkflowStatus.PENDING.value},
+        )
+        await events.append(
+            NetworkEventType.TEAM_DESIGN_STARTED,
+            actor_id="team-designer",
+            workflow_id=workflow.id,
+            payload={"status": "designing_team"},
+        )
+        return workflow
 
     async def create_workflow(
         self,
@@ -146,7 +196,115 @@ class WorkflowRepository:
                 )
             )
         await self._session.flush()
+        await EventLog(self._session).append(
+            NetworkEventType.WORKFLOW_CREATED,
+            workflow_id=workflow.id,
+            payload={"kind": "registered", "status": WorkflowStatus.PENDING.value},
+        )
         return workflow
+
+    async def attach_generated_team(
+        self,
+        workflow_id: uuid.UUID,
+        plan: WorkflowPlan,
+        agents: tuple[AgentDefinition, ...],
+    ) -> WorkflowRecord:
+        """Atomically attach a designed graph and executable agent snapshots."""
+        workflow = await self.get_workflow(workflow_id)
+        if workflow.nodes or workflow.edges:
+            raise WorkflowAlreadyPlannedError(
+                f"workflow '{workflow_id}' already has a persisted plan"
+            )
+
+        definitions = {agent.id: agent for agent in agents}
+        planned_ids = {node.agent_id for node in plan.nodes}
+        if planned_ids != set(definitions):
+            missing = sorted(planned_ids - set(definitions))
+            extra = sorted(set(definitions) - planned_ids)
+            raise ValueError(
+                "generated definitions do not match the workflow plan "
+                f"(missing={missing}, extra={extra})"
+            )
+
+        workflow.selection = plan.selection.model_dump(mode="json") if plan.selection else {}
+        for position, node in enumerate(plan.nodes):
+            definition = definitions[node.agent_id]
+            self._session.add(
+                WorkflowNodeRecord(
+                    workflow_id=workflow.id,
+                    node_key=node.key,
+                    agent_id=node.agent_id,
+                    agent_snapshot=definition.model_dump(mode="json"),
+                    objective=node.objective,
+                    parameters=node.parameters,
+                    satisfies=[capability.value for capability in node.satisfies],
+                    status=node.status,
+                    requires_approval=node.requires_approval,
+                    join_policy=node.join_policy,
+                    feedback=node.feedback.model_dump(mode="json") if node.feedback else None,
+                    position=position,
+                )
+            )
+        for edge in plan.edges:
+            self._session.add(
+                WorkflowEdgeRecord(
+                    workflow_id=workflow.id,
+                    source_key=edge.source,
+                    target_key=edge.target,
+                    condition=edge.condition.model_dump(mode="json") if edge.condition else None,
+                    pass_payload=edge.pass_payload,
+                )
+            )
+        await self._session.flush()
+        await EventLog(self._session).append(
+            NetworkEventType.TEAM_DESIGNED,
+            actor_id="team-designer",
+            workflow_id=workflow.id,
+            payload={
+                "agents": [
+                    {
+                        "id": definition.id,
+                        "name": definition.name,
+                        "is_synthesizer": bool(
+                            next(
+                                node.parameters.get("is_synthesizer", False)
+                                for node in plan.nodes
+                                if node.agent_id == definition.id
+                            )
+                        ),
+                    }
+                    for definition in agents
+                ]
+            },
+        )
+        # ``get_workflow`` loaded the shell's empty relationships above. Expire those
+        # collections so the returned record includes the rows just attached instead
+        # of serving the identity-map's stale empty lists.
+        self._session.expire(workflow, ["nodes", "edges"])
+        return await self.get_workflow(workflow_id)
+
+    async def load_generated_agents(self, workflow_id: uuid.UUID) -> tuple[AgentDefinition, ...]:
+        """Rehydrate a generated registry overlay entirely from persisted snapshots."""
+        workflow = await self.get_workflow(workflow_id)
+        generated = bool((workflow.selection or {}).get("generated"))
+        if not generated:
+            return ()
+        if not workflow.nodes:
+            return ()
+
+        definitions: list[AgentDefinition] = []
+        missing: list[str] = []
+        for node in sorted(workflow.nodes, key=lambda record: record.position):
+            if not node.agent_snapshot:
+                missing.append(node.node_key)
+                continue
+            definitions.append(AgentDefinition.model_validate(node.agent_snapshot))
+        if missing:
+            raise RuntimeError(
+                "This generated run predates durable team snapshots and cannot be resumed; "
+                f"rerun the task instead (missing snapshots: {', '.join(missing)})."
+            )
+        return tuple(definitions)
 
     async def get_workflow(
         self, workflow_id: uuid.UUID, *, owner_id: str | None = None
@@ -208,10 +366,17 @@ class WorkflowRepository:
     async def start_workflow(self, workflow_id: uuid.UUID) -> None:
         workflow = await self._session.get(WorkflowRecord, workflow_id)
         if workflow is not None:
+            changed = workflow.status != WorkflowStatus.RUNNING
             workflow.status = WorkflowStatus.RUNNING
             if workflow.started_at is None:
                 workflow.started_at = datetime.now(UTC)
             await self._session.flush()
+            if changed:
+                await EventLog(self._session).append(
+                    NetworkEventType.WORKFLOW_STARTED,
+                    workflow_id=workflow_id,
+                    payload={"status": WorkflowStatus.RUNNING.value},
+                )
 
     async def finish_workflow(
         self,
@@ -234,6 +399,17 @@ class WorkflowRepository:
         if error is not None:
             workflow.error = error
         await self._session.flush()
+        event_type = {
+            WorkflowStatus.COMPLETED: NetworkEventType.WORKFLOW_COMPLETED,
+            WorkflowStatus.FAILED: NetworkEventType.WORKFLOW_FAILED,
+            WorkflowStatus.CANCELLED: NetworkEventType.WORKFLOW_CANCELLED,
+        }.get(status)
+        if event_type is not None:
+            await EventLog(self._session).append(
+                event_type,
+                workflow_id=workflow_id,
+                payload={"status": status.value, "error": error},
+            )
 
     # ---- nodes -------------------------------------------------------------
 
@@ -261,6 +437,13 @@ class WorkflowRepository:
         if skip_reason is not None:
             node.skip_reason = skip_reason
         await self._session.flush()
+        if status is NodeStatus.SKIPPED:
+            await EventLog(self._session).append(
+                NetworkEventType.AGENT_SKIPPED,
+                actor_id=node.agent_id,
+                workflow_id=workflow_id,
+                payload={"node_key": node_key, "reason": skip_reason},
+            )
 
     # ---- executions --------------------------------------------------------
 
@@ -287,6 +470,21 @@ class WorkflowRepository:
             routing_alternatives=list(output.routing_alternatives),
             fallback_from_provider=fallback_provider,
             fallback_from_model=fallback_model,
+            model_calls=[
+                {
+                    "provider": call.provider,
+                    "model": call.model,
+                    "status": call.status.value,
+                    "routing_reason": call.routing_reason,
+                    "input_tokens": call.usage.input_tokens,
+                    "output_tokens": call.usage.output_tokens,
+                    "cost_usd": call.cost_usd,
+                    "latency_ms": call.latency_ms,
+                    "error_kind": call.error_kind.value if call.error_kind else None,
+                    "error_message": call.error_message,
+                }
+                for call in output.model_calls
+            ],
             input_tokens=output.usage.input_tokens,
             output_tokens=output.usage.output_tokens,
             cost_usd=output.cost_usd,
@@ -332,15 +530,29 @@ class WorkflowRepository:
         if workflow is not None:
             workflow.total_cost_usd += output.cost_usd
 
-        process_metrics.observe(
-            status=output.status.value,
-            provider=output.provider,
-            cost_usd=output.cost_usd,
-            input_tokens=output.usage.input_tokens,
-            output_tokens=output.usage.output_tokens,
-            attempt=output.attempt,
-            error_kind=output.error.kind.value if output.error else None,
-        )
+        if output.model_calls:
+            for index, call in enumerate(output.model_calls):
+                process_metrics.observe(
+                    status=call.status.value,
+                    provider=call.provider,
+                    cost_usd=call.cost_usd,
+                    input_tokens=call.usage.input_tokens,
+                    output_tokens=call.usage.output_tokens,
+                    # A routed fallback is still one outer execution attempt. Count a
+                    # retry once, not once per provider called inside that attempt.
+                    attempt=output.attempt if index == 0 else 1,
+                    error_kind=call.error_kind.value if call.error_kind else None,
+                )
+        else:
+            process_metrics.observe(
+                status=output.status.value,
+                provider=output.provider,
+                cost_usd=output.cost_usd,
+                input_tokens=output.usage.input_tokens,
+                output_tokens=output.usage.output_tokens,
+                attempt=output.attempt,
+                error_kind=output.error.kind.value if output.error else None,
+            )
 
         await self._session.flush()
         return execution
@@ -409,6 +621,13 @@ class WorkflowRepository:
             node.status = NodeStatus.SKIPPED
             node.skip_reason = reason or f"rejected by {decided_by}"
         await self._session.flush()
+        if not approved:
+            await EventLog(self._session).append(
+                NetworkEventType.AGENT_SKIPPED,
+                actor_id=node.agent_id,
+                workflow_id=workflow_id,
+                payload={"node_key": node_key, "reason": node.skip_reason},
+            )
 
     async def pause_for_approval(self, workflow_id: uuid.UUID) -> None:
         workflow = await self._session.get(WorkflowRecord, workflow_id)
@@ -447,8 +666,15 @@ class WorkflowRepository:
             raise WorkflowNotFoundError(f"workflow '{workflow_id}' not found")
         if workflow.status in _TERMINAL_WORKFLOW_STATUSES:
             return False
+        if workflow.cancel_requested:
+            return True
         workflow.cancel_requested = True
         await self._session.flush()
+        await EventLog(self._session).append(
+            NetworkEventType.WORKFLOW_CANCEL_REQUESTED,
+            workflow_id=workflow_id,
+            payload={"status": str(workflow.status)},
+        )
         return True
 
     async def cancellation_requested(self, workflow_id: uuid.UUID) -> bool:

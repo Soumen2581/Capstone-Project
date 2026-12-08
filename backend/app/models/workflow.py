@@ -55,6 +55,10 @@ class WorkflowRecord(Base, TimestampMixin):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default=WorkflowStatus.PENDING)
     # The selection record: which agents were chosen, which were excluded, and why.
     selection: Mapped[dict[str, Any]] = mapped_column(nullable=False, default=dict)
+    # The resolved workflow cap, after applying product defaults. Keeping this on the
+    # workflow (rather than recomputing it from current settings) makes a resumed run
+    # obey the same budget the user saw when it was created.
+    effective_budget_usd: Mapped[float | None] = mapped_column(Float, nullable=True)
     total_cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
     final_result: Mapped[dict[str, Any]] = mapped_column(nullable=False, default=dict)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -100,6 +104,11 @@ class WorkflowNodeRecord(Base, TimestampMixin):
     agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
     objective: Mapped[str] = mapped_column(Text, nullable=False)
     parameters: Mapped[dict[str, Any]] = mapped_column(nullable=False, default=dict)
+    # Generated agents are scoped to one workflow and must remain executable after the
+    # request process exits. Their complete validated AgentDefinition is stored beside
+    # the node that uses it instead of polluting the shared agent registry. Registered
+    # agents leave this null and continue to resolve through ``agents`` as before.
+    agent_snapshot: Mapped[dict[str, Any] | None] = mapped_column(JSONB, nullable=True)
     satisfies: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default=NodeStatus.WAITING)
     requires_approval: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -164,6 +173,9 @@ class ExecutionRecord(Base, TimestampMixin):
     routing_alternatives: Mapped[list[str]] = mapped_column(JSONB, nullable=False, default=list)
     fallback_from_provider: Mapped[str | None] = mapped_column(String(32), nullable=True)
     fallback_from_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    # Individual provider calls inside one router attempt. Aggregate token/cost columns
+    # remain the source for workflow totals; this breakdown preserves attribution.
+    model_calls: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, nullable=False, default=list)
     input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)

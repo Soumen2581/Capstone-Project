@@ -60,16 +60,10 @@ function capabilityLabel(capability: string): string {
 }
 
 export function AgentRegistryPanel({
-  agents,
   capabilities,
-  busyAgent,
-  onToggleEnabled,
   onEnroll,
 }: {
-  agents: AgentSummary[];
   capabilities: string[];
-  busyAgent: string | null;
-  onToggleEnabled: (agent: AgentSummary) => void;
   onEnroll: (body: AgentEnrollment) => Promise<AgentSummary>;
 }) {
   const [name, setName] = useState("");
@@ -129,70 +123,11 @@ export function AgentRegistryPanel({
   };
 
   return (
-    <>
-      <section className="panel" data-testid="agent-registry">
-        <h2 className="panel-title">Registry</h2>
+      <section className="panel developer-enrollment">
+        <h2 className="panel-title">Enroll a custom agent</h2>
         <p className="muted">
-          Every enrolled agent, its capabilities and whether the orchestrator may use it.
-        </p>
-        <div style={{ overflowX: "auto" }}>
-          <table className="registry-table">
-            <thead>
-              <tr>
-                <th>Agent</th>
-                <th>Capabilities</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {agents.map((agent) => {
-                const status = agent.status ?? (agent.enabled ? "active" : "disabled");
-                return (
-                  <tr key={agent.id} data-testid={`registry-row-${agent.id}`}>
-                    <td>
-                      <strong>{agent.name}</strong>
-                      <div className="meta">{agent.id}</div>
-                    </td>
-                    <td data-testid={`registry-capabilities-${agent.id}`}>
-                      {agent.capabilities.map((capability) => (
-                        <span key={capability} className="chip" data-capability={capability}>
-                          {capabilityLabel(capability)}
-                        </span>
-                      ))}
-                    </td>
-                    <td>
-                      <span
-                        className={`pill ${status === "active" ? "ok" : "warn"}`}
-                        data-testid={`registry-status-${agent.id}`}
-                        data-status={status}
-                      >
-                        {status}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="px-btn"
-                        disabled={busyAgent === agent.id}
-                        onClick={() => onToggleEnabled(agent)}
-                      >
-                        {agent.enabled ? "Disable" : "Enable"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="panel">
-        <h2 className="panel-title">Enroll an agent</h2>
-        <p className="muted">
-          A new agent becomes selectable by capability as soon as it is enrolled, and gets its
-          own results table built from its output schema.
+          Define a reusable agent contract for advanced workflows. New agents become available
+          to the workflow builder as soon as enrollment succeeds.
         </p>
         <form onSubmit={(event) => void submit(event)} data-testid="enroll-form">
           <label className="field">
@@ -273,6 +208,5 @@ export function AgentRegistryPanel({
           </div>
         </form>
       </section>
-    </>
   );
 }

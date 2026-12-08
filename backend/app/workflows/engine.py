@@ -22,15 +22,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import uuid
 from dataclasses import dataclass, field
 
 from app.agents.registry import AgentRegistry
 from app.core.logging import get_logger
-from app.domain.enums import DecisionKind, ExecutionStatus, NodeStatus, TaskStatus, WorkflowStatus
+from app.domain.enums import (
+    DecisionKind,
+    ErrorKind,
+    ExecutionStatus,
+    NodeStatus,
+    TaskStatus,
+    WorkflowStatus,
+)
 from app.messaging.store import DecisionService
-from app.schemas.agent import AgentDefinition
-from app.schemas.execution import AgentInput, AgentOutput, UpstreamResult
+from app.schemas.agent import AgentDefinition, RetryPolicy
+from app.schemas.execution import AgentInput, AgentOutput, ExecutionError, UpstreamResult
 from app.schemas.memory import DecisionCreate
 from app.schemas.workflow import FeedbackRule, WorkflowNode, WorkflowPlan
 from app.services import hive as hive_service
@@ -44,6 +52,39 @@ from app.workflows.synthesis import synthesise
 logger = get_logger(__name__)
 
 _MAX_FEEDBACK_CHARS = 2_000
+_RATE_LIMIT_BACKOFF_FLOOR_SECONDS = 10.0
+_MAX_PROVIDER_RETRY_AFTER_SECONDS = 300.0
+
+
+def _retry_delay_seconds(
+    policy: RetryPolicy,
+    attempt: int,
+    previous_error: ExecutionError | None,
+) -> float:
+    """Delay before an attempt, respecting provider rate-limit instructions.
+
+    The ordinary agent policy remains authoritative for every other failure. A 429 gets
+    a larger exponential floor when the provider supplied no guidance, while an explicit
+    ``Retry-After`` is honoured up to a five-minute safety cap so a malformed header
+    cannot park a workflow indefinitely.
+    """
+    policy_delay = policy.backoff_for_attempt(attempt)
+    if attempt <= 1 or previous_error is None or previous_error.kind is not ErrorKind.RATE_LIMITED:
+        return policy_delay
+
+    advertised = previous_error.details.get("retry_after_seconds")
+    if (
+        isinstance(advertised, int | float)
+        and not isinstance(advertised, bool)
+        and math.isfinite(float(advertised))
+    ):
+        return max(
+            policy_delay,
+            min(max(0.0, float(advertised)), _MAX_PROVIDER_RETRY_AFTER_SECONDS),
+        )
+
+    floor = _RATE_LIMIT_BACKOFF_FLOOR_SECONDS * (policy.backoff_multiplier ** (attempt - 2))
+    return max(policy_delay, min(floor, policy.max_backoff_seconds))
 
 
 @dataclass(slots=True)
@@ -80,6 +121,8 @@ def restore_run(
     results: dict[str, dict[str, object]],
     skipped: dict[str, str],
     attempts: dict[str, int],
+    *,
+    total_cost_usd: float = 0.0,
 ) -> WorkflowRun:
     """Rebuild in-memory run state from what the database already knows.
 
@@ -102,6 +145,7 @@ def restore_run(
         outputs=outputs,
         skipped=dict(skipped),
         attempts=dict(attempts),
+        total_cost_usd=total_cost_usd,
     )
 
 
@@ -146,10 +190,19 @@ class WorkflowEngine:
 
         state = run or WorkflowRun(workflow_id=workflow_id, status=WorkflowStatus.RUNNING)
         state.status = WorkflowStatus.RUNNING
+
+        # A resumed state contains zero-cost placeholder outputs for work that was
+        # already persisted. Rehydrate its spend from the durable workflow row so the
+        # final result and logs report the whole run, not only work after the resume.
+        # Reading it here also protects callers that construct ``WorkflowRun`` without
+        # going through ``restore_run``.
+        durable_spend = await self._repository.workflow_cost(workflow_id)
+        if run is not None:
+            state.total_cost_usd = durable_spend
+
         remaining_budget = budget_usd
         if budget_usd is not None:
-            spent = await self._repository.workflow_cost(workflow_id)
-            remaining_budget = max(0.0, budget_usd - spent)
+            remaining_budget = max(0.0, budget_usd - durable_spend)
 
         while True:
             if await self._repository.cancellation_requested(workflow_id):
@@ -237,7 +290,6 @@ class WorkflowEngine:
         did not need a gate have already completed and been persisted.
         """
         await self._repository.pause_for_approval(workflow_id)
-        await self._repository.commit()
         state.status = WorkflowStatus.AWAITING_APPROVAL
         if self._collaboration is not None:
             for node_key in gated:
@@ -246,6 +298,7 @@ class WorkflowEngine:
                     node_key=node_key,
                     workflow_id=workflow_id,
                 )
+        await self._repository.commit()
         logger.info(
             "workflow_awaiting_approval",
             workflow_id=str(workflow_id),
@@ -270,8 +323,6 @@ class WorkflowEngine:
         await self._repository.set_task_status(task_id, TaskStatus.COMPLETED)
         await self._repository.commit()
         state.status = WorkflowStatus.COMPLETED
-        if self._collaboration is not None:
-            await self._collaboration.on_workflow_completed(workflow_id=workflow_id)
 
         logger.info(
             "workflow_completed",
@@ -447,22 +498,38 @@ class WorkflowEngine:
         already_used = state.attempts.get(agent_input.node_key, 0)
         feedback = agent_input.feedback
         outputs: list[AgentOutput] = []
+        previous_error: ExecutionError | None = None
+        billed_cost_usd = 0.0
 
         for index in range(1, agent.retry_policy.max_attempts + 1):
-            if delay := agent.retry_policy.backoff_for_attempt(index):
+            if delay := _retry_delay_seconds(agent.retry_policy, index, previous_error):
                 await asyncio.sleep(delay)
 
             attempt_input = agent_input.model_copy(
                 update={"attempt": already_used + index, "feedback": feedback}
             )
-            output = await self._executor.execute(agent, attempt_input, context)
+            # A retry is another model call for the same agent run, not a fresh budget.
+            # Candidate fallbacks are accounted for inside ``AgentExecutor``; carry the
+            # aggregate billed cost from earlier outer attempts into both remaining
+            # ceilings before allowing another attempt. Concurrent siblings still share
+            # the batch-level workflow remainder documented in ``_execute_batch``.
+            agent_remaining = max(0.0, agent.limits.max_cost_usd - billed_cost_usd)
+            if context.remaining_budget_usd is None:
+                attempt_remaining = agent_remaining
+            else:
+                workflow_remaining = max(0.0, context.remaining_budget_usd - billed_cost_usd)
+                attempt_remaining = min(agent_remaining, workflow_remaining)
+            attempt_context = ExecutionContext(remaining_budget_usd=attempt_remaining)
+            output = await self._executor.execute(agent, attempt_input, attempt_context)
             outputs.append(output)
+            billed_cost_usd += output.cost_usd
             # The routing decision is persisted later, in the serialised loop after the
             # batch: writing to the shared session here would race with sibling agents
             # running concurrently under gather ("Session is already flushing").
 
             if output.succeeded:
                 break
+            previous_error = output.error
             if output.error is not None and not output.error.is_retryable:
                 logger.info(
                     "retry_abandoned",

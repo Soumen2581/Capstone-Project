@@ -17,6 +17,19 @@ from app.models.workflow import WorkflowRecord
 from app.schemas.execution import AgentOutput
 
 
+class ModelCallSummary(BaseModel):
+    provider: str
+    model: str
+    status: ExecutionStatus
+    routing_reason: str | None = None
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    latency_ms: float
+    error_kind: str | None = None
+    error_message: str | None = None
+
+
 class ExecutionSummary(BaseModel):
     attempt: int
     status: ExecutionStatus
@@ -26,6 +39,7 @@ class ExecutionSummary(BaseModel):
     routing_alternatives: list[str] = Field(default_factory=list)
     fallback_from_provider: str | None = None
     fallback_from_model: str | None = None
+    model_calls: list[ModelCallSummary] = Field(default_factory=list)
     input_tokens: int
     output_tokens: int
     cost_usd: float
@@ -97,6 +111,7 @@ class WorkflowView(BaseModel):
     ) -> WorkflowView:
         nodes = []
         for node in sorted(record.nodes, key=lambda n: n.position):
+            snapshot_name = (node.agent_snapshot or {}).get("name")
             executions: list[ExecutionSummary] = []
             if include_executions:
                 executions = [
@@ -109,6 +124,10 @@ class WorkflowView(BaseModel):
                         routing_alternatives=list(execution.routing_alternatives or []),
                         fallback_from_provider=execution.fallback_from_provider,
                         fallback_from_model=execution.fallback_from_model,
+                        model_calls=[
+                            ModelCallSummary.model_validate(call)
+                            for call in (execution.model_calls or [])
+                        ],
                         input_tokens=execution.input_tokens,
                         output_tokens=execution.output_tokens,
                         cost_usd=execution.cost_usd,
@@ -123,7 +142,11 @@ class WorkflowView(BaseModel):
                     id=node.id,
                     key=node.node_key,
                     agent_id=node.agent_id,
-                    agent_name=agent_display_name(node.agent_id),
+                    agent_name=(
+                        snapshot_name
+                        if isinstance(snapshot_name, str) and snapshot_name.strip()
+                        else agent_display_name(node.agent_id)
+                    ),
                     objective=node.objective,
                     status=NodeStatus(node.status),
                     satisfies=list(node.satisfies),

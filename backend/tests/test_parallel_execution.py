@@ -104,17 +104,33 @@ async def run_plan(
 
 
 async def test_independent_nodes_run_concurrently(seeded_session: AsyncSession) -> None:
-    provider = SlowFakeProvider()
+    parallel_provider = SlowFakeProvider()
     plan = fan_out_plan()
 
     started = time.perf_counter()
-    run, _ = await run_plan(seeded_session, provider, plan)
-    elapsed = time.perf_counter() - started
+    parallel_run, _ = await run_plan(seeded_session, parallel_provider, plan)
+    parallel_elapsed = time.perf_counter() - started
 
-    assert run.status is WorkflowStatus.COMPLETED
-    # Five nodes at 0.2s each is 1.0s sequentially; three of them are independent, so
-    # three stages of 0.2s is the floor. Allow generous slack for scheduling overhead.
-    assert elapsed < 0.85, f"took {elapsed:.2f}s, expected roughly three stages"
+    sequential_provider = SlowFakeProvider()
+    started = time.perf_counter()
+    sequential_run, _ = await run_plan(
+        seeded_session,
+        sequential_provider,
+        plan,
+        max_parallel=1,
+    )
+    sequential_elapsed = time.perf_counter() - started
+
+    assert parallel_run.status is WorkflowStatus.COMPLETED
+    assert sequential_run.status is WorkflowStatus.COMPLETED
+    assert parallel_provider.max_in_flight == 3
+    assert sequential_provider.max_in_flight == 1
+    # Compare on the same database and machine rather than assuming a fixed storage
+    # latency. Fan-out removes two 0.2s provider stages, so require at least one full
+    # call's measured speedup while allowing normal transaction and scheduler variance.
+    assert parallel_elapsed + NODE_DELAY < sequential_elapsed, (
+        f"parallel took {parallel_elapsed:.2f}s; sequential took {sequential_elapsed:.2f}s"
+    )
 
 
 async def test_siblings_actually_overlap(seeded_session: AsyncSession) -> None:

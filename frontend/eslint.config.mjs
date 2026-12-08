@@ -14,8 +14,6 @@ const config = [
       "components/visuals/backgrounds/Threads.tsx",
       "components/visuals/text/GradientText.tsx",
       "components/visuals/interactions/GlareHover.tsx",
-      "components/visuals/interactions/AnimatedContent.tsx",
-      "components/react-bits/FadeContent.tsx",
     ],
   },
   ...coreWebVitals,

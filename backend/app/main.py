@@ -70,15 +70,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             except Exception:
                 logger.exception("agent_seeding_failed")
 
-        if not settings.is_production:
-            try:
-                from app.services.workflow_runner import mark_interrupted_runs
-
-                async with session_scope(session_factory) as session:
-                    await mark_interrupted_runs(session)
-            except Exception:
-                logger.exception("interrupted_workflow_sweep_failed")
-
         # Overlay Settings-stored provider keys and routing policy onto the registry.
         try:
             async with session_scope(session_factory) as session:
@@ -101,15 +92,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except Exception:
             logger.exception("provider_connection_load_failed")
 
+        if settings.recover_interrupted_workflows:
+            try:
+                from app.services.workflow_runner import WorkflowRunner
+
+                startup_runner = WorkflowRunner(
+                    session_factory,
+                    app.state.provider_registry,
+                    settings,
+                )
+                app.state.workflow_runner = startup_runner
+                await startup_runner.recover_interrupted()
+            except Exception:
+                logger.exception("interrupted_workflow_recovery_failed")
+
         try:
             yield
         finally:
             # In-flight workflows are abandoned rather than awaited: a deploy should not
             # wait minutes for a run. Their state is committed per batch, so they remain
             # resumable records rather than lost work.
-            runner = getattr(app.state, "workflow_runner", None)
-            if runner is not None:
-                await runner.shutdown()
+            active_runner = getattr(app.state, "workflow_runner", None)
+            if active_runner is not None:
+                await active_runner.shutdown()
             await close_redis(getattr(app.state, "redis", None))
             await engine.dispose()
             logger.info("application_stopped")
@@ -138,7 +143,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
         if settings.is_production
         else ["*"],
-        allow_headers=["Authorization", "Content-Type", "X-Operator-Id", "X-Request-ID"]
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Last-Event-ID",
+            "X-Operator-Id",
+            "X-Request-ID",
+        ]
         if settings.is_production
         else ["*"],
     )

@@ -192,6 +192,9 @@ class AgentSelection(BaseModel):
     selected: tuple[str, ...]
     excluded: dict[str, str] = Field(default_factory=dict)
     reasoning: str | None = None
+    # Explicit provenance for purpose-built teams. Do not infer this from an agent ID:
+    # operator-enrolled agents can use any valid name, including a `gen-` prefix.
+    generated: bool = False
 
 
 class WorkflowPlan(BaseModel):

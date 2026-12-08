@@ -88,6 +88,28 @@ class ExecutionError(BaseModel):
         return self.kind.is_retryable if self.retryable is None else self.retryable
 
 
+class ModelCall(BaseModel):
+    """One provider/model call made inside an outer agent attempt.
+
+    Routing fallback can call several models before one succeeds. Keeping those calls
+    separate preserves which provider incurred each token, cost, latency, and failure;
+    the enclosing :class:`AgentOutput` still carries aggregate spend for workflow
+    budgeting and backwards compatibility.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    provider: str
+    model: str
+    status: ExecutionStatus
+    routing_reason: str | None = None
+    usage: TokenUsage = TokenUsage()
+    cost_usd: float = Field(default=0.0, ge=0.0)
+    latency_ms: float = Field(default=0.0, ge=0.0)
+    error_kind: ErrorKind | None = None
+    error_message: str | None = None
+
+
 class AgentOutput(BaseModel):
     """What an agent produced on one attempt, after schema validation."""
 
@@ -107,6 +129,8 @@ class AgentOutput(BaseModel):
     #: When this attempt succeeded (or failed) after another provider/model failed first.
     fallback_from_provider: str | None = None
     fallback_from_model: str | None = None
+    #: Provider/model calls made within this outer attempt, in routing order.
+    model_calls: tuple[ModelCall, ...] = ()
     usage: TokenUsage = TokenUsage()
     cost_usd: float = Field(default=0.0, ge=0.0)
     latency_ms: float = Field(default=0.0, ge=0.0)

@@ -2,14 +2,51 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.domain.enums import ProviderConnectionStatus
+from app.models.provider import ProviderConnectionRecord
 from app.services import provider_connections as connections
 from app.services import provider_management as management
+
+
+class _ScalarRows:
+    def __init__(self, rows: list[ProviderConnectionRecord]) -> None:
+        self._rows = rows
+
+    def all(self) -> list[ProviderConnectionRecord]:
+        return self._rows
+
+
+class _ExecuteResult:
+    def __init__(self, rows: list[ProviderConnectionRecord]) -> None:
+        self._rows = rows
+
+    def scalars(self) -> _ScalarRows:
+        return _ScalarRows(self._rows)
+
+
+class _ConnectionSession:
+    def __init__(self, rows: list[ProviderConnectionRecord]) -> None:
+        self._rows = rows
+
+    async def execute(self, _statement: object) -> _ExecuteResult:
+        return _ExecuteResult(self._rows)
+
+
+def _session_with_connection(settings: Settings, status: ProviderConnectionStatus) -> AsyncSession:
+    row = ProviderConnectionRecord(
+        provider_id="openai",
+        encrypted_api_key=connections.encrypt_secret(settings, "sk-test-provider-secret"),
+        status=status.value,
+        discovered_models=["gpt-4o"],
+    )
+    return cast(AsyncSession, _ConnectionSession([row]))
 
 
 def test_mask_api_key_hides_the_secret() -> None:
@@ -99,6 +136,39 @@ async def test_connect_persists_masked_credential(
     row = await connections.get_connection(seeded_session, "openai")
     assert row is not None
     assert connections.decrypt_secret(settings, row.encrypted_api_key).endswith("9999")
+
+
+@pytest.mark.parametrize(
+    "connection_status",
+    [
+        ProviderConnectionStatus.AUTH_FAILED,
+        ProviderConnectionStatus.UNAVAILABLE,
+        ProviderConnectionStatus.NO_MODELS,
+        ProviderConnectionStatus.DISCONNECTED,
+    ],
+)
+async def test_unhealthy_connections_are_excluded_from_live_registry_inputs(
+    settings: Settings,
+    connection_status: ProviderConnectionStatus,
+) -> None:
+    session = _session_with_connection(settings, connection_status)
+
+    assert "openai" not in await connections.load_connection_secrets(session, settings)
+    assert "openai" not in await connections.load_discovered_models(session)
+
+
+async def test_connected_connection_is_included_in_live_registry_inputs(
+    settings: Settings,
+) -> None:
+    session = _session_with_connection(
+        settings,
+        ProviderConnectionStatus.CONNECTED,
+    )
+
+    assert await connections.load_connection_secrets(session, settings) == {
+        "openai": "sk-test-provider-secret"
+    }
+    assert await connections.load_discovered_models(session) == {"openai": ["gpt-4o"]}
 
 
 async def test_disconnect_removes_settings_credential(
