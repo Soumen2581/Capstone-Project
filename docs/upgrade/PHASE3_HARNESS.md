@@ -24,5 +24,4 @@ Branch: `feature/mcp-agent-harness-langsmith`
 
 ## Next (Phase 4)
 
-Optional LangChain adapter behind `LANGCHAIN_EXECUTOR_ENABLED`, MCP tool adapters,
-preserve provider fallback.
+Done — see `PHASE4_LANGCHAIN.md`.

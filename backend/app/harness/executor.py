@@ -16,6 +16,7 @@ from app.harness.policy import policy_for_agent
 from app.harness.snapshots import SNAPSHOT_STORE, HarnessSnapshot
 from app.harness.types import HarnessExecutionState
 from app.mcp.types import McpToolDescriptor
+from app.providers.base import LLMProvider, ModelSpec
 from app.providers.registry import ProviderRegistry
 from app.schemas.agent import AgentDefinition
 from app.schemas.execution import AgentInput, AgentOutput
@@ -42,6 +43,55 @@ class HarnessedAgentExecutor(AgentExecutor):
 
     def set_mcp_tools(self, tools: list[McpToolDescriptor]) -> None:
         self._mcp_tools = list(tools)
+
+    async def _attempt(
+        self,
+        agent: AgentDefinition,
+        agent_input: AgentInput,
+        context: ExecutionContext,
+        provider: LLMProvider,
+        model: ModelSpec,
+        reason: str,
+        started_at: datetime,
+        started: float,
+        log: Any,
+        *,
+        accrued_cost_usd: float = 0.0,
+        handoff_timeout_seconds: float | None = None,
+    ) -> AgentOutput:
+        """Prefer the optional LangChain path when the feature flag is on."""
+        if self._settings.langchain_executor_enabled:
+            from app.langchain_adapter.runtime import maybe_langchain_attempt
+
+            langchain_output = await maybe_langchain_attempt(
+                self,
+                agent=agent,
+                agent_input=agent_input,
+                context=context,
+                provider=provider,
+                model=model,
+                reason=reason,
+                started_at=started_at,
+                started=started,
+                log=log,
+                accrued_cost_usd=accrued_cost_usd,
+                handoff_timeout_seconds=handoff_timeout_seconds,
+            )
+            if langchain_output is not None:
+                return langchain_output
+        return await super()._attempt(
+            agent,
+            agent_input,
+            context,
+            provider,
+            model,
+            reason,
+            started_at,
+            started,
+            log,
+            accrued_cost_usd=accrued_cost_usd,
+            handoff_timeout_seconds=handoff_timeout_seconds,
+        )
 
     async def execute(
         self,
