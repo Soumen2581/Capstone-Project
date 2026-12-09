@@ -73,9 +73,7 @@ class McpInvokeRequest(BaseModel):
 def _validate_id(value: str) -> str:
     cleaned = value.strip().lower()
     if not _ID_RE.fullmatch(cleaned):
-        raise ValueError(
-            "server id must be 2–64 chars of lowercase letters, digits, _ or -"
-        )
+        raise ValueError("server id must be 2–64 chars of lowercase letters, digits, _ or -")
     return cleaned
 
 
@@ -119,18 +117,14 @@ def _view(row: McpServerRecord, tool_count: int = 0) -> McpServerView:
 
 async def list_servers(session: AsyncSession, owner_id: str) -> list[McpServerView]:
     rows = (
-        await session.execute(
-            select(McpServerRecord).where(McpServerRecord.owner_id == owner_id)
-        )
-    ).scalars().all()
+        (await session.execute(select(McpServerRecord).where(McpServerRecord.owner_id == owner_id)))
+        .scalars()
+        .all()
+    )
     views: list[McpServerView] = []
     for row in rows:
         count = len(
-            (
-                await session.execute(
-                    select(McpToolRecord).where(McpToolRecord.server_id == row.id)
-                )
-            )
+            (await session.execute(select(McpToolRecord).where(McpToolRecord.server_id == row.id)))
             .scalars()
             .all()
         )
@@ -246,10 +240,14 @@ async def list_tools(
     session: AsyncSession, owner_id: str, server_id: str | None = None
 ) -> list[McpToolView]:
     servers = (
-        await session.execute(
-            select(McpServerRecord.id).where(McpServerRecord.owner_id == owner_id)
+        (
+            await session.execute(
+                select(McpServerRecord.id).where(McpServerRecord.owner_id == owner_id)
+            )
         )
-    ).scalars().all()
+        .scalars()
+        .all()
+    )
     owned = set(servers)
     stmt = select(McpToolRecord)
     if server_id:
@@ -298,9 +296,7 @@ async def invoke_tool(
     if tool is None or not tool.enabled:
         raise LookupError(f"{server_id}/{tool_name}")
     if tool.requires_approval:
-        raise PermissionError(
-            f"tool {tool_name!r} requires human approval before invocation"
-        )
+        raise PermissionError(f"tool {tool_name!r} requires human approval before invocation")
 
     manager = manager or build_mcp_client_manager(settings)
     # Ensure connected for this process.

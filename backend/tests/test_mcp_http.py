@@ -22,7 +22,9 @@ from server import app as demo_app  # noqa: E402
 async def test_demo_mcp_initialize_list_and_calculator(tmp_path: Path) -> None:
     docs = tmp_path / "docs"
     docs.mkdir()
-    (docs / "readme.md").write_text("# Agent Mesh\nDAG orchestration lives here.\n", encoding="utf-8")
+    (docs / "readme.md").write_text(
+        "# Agent Mesh\nDAG orchestration lives here.\n", encoding="utf-8"
+    )
 
     # Point the demo server at the temp docs root for this process.
     import server as demo_server

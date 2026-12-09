@@ -59,6 +59,4 @@ def assert_tool_permitted(policy: ToolPermissionPolicy, tool_key: str) -> None:
     if not policy.is_allowed(tool_key):
         raise PermissionError(f"tool {tool_key!r} is not permitted by harness policy")
     if policy.requires_approval(tool_key):
-        raise PermissionError(
-            f"tool {tool_key!r} requires human approval before invocation"
-        )
+        raise PermissionError(f"tool {tool_key!r} requires human approval before invocation")

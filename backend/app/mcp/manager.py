@@ -51,9 +51,7 @@ class SdkMcpClientManager:
             server.endpoint,
             allow_http_localhost=not self._settings.is_production,
         )
-        token = (
-            server.auth_token.get_secret_value() if server.auth_token is not None else None
-        )
+        token = server.auth_token.get_secret_value() if server.auth_token is not None else None
         client = McpHttpClient(
             endpoint,
             auth_token=token,
@@ -78,10 +76,7 @@ class SdkMcpClientManager:
         if client is None:
             raise RuntimeError(f"MCP server {server_id!r} is not connected")
         tools = await client.list_tools()
-        return [
-            tool.model_copy(update={"server_id": server_id})
-            for tool in tools
-        ]
+        return [tool.model_copy(update={"server_id": server_id}) for tool in tools]
 
     async def call_tool(
         self,

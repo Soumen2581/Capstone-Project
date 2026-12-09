@@ -168,7 +168,10 @@ async def maybe_langchain_attempt(
     usage = usage_from_ai_message(ai_message)
     if usage.input_tokens == 0 and usage.output_tokens == 0:
         # Adapter always stamps usage; if missing, keep a non-zero placeholder for billing trails.
-        usage = TokenUsage(input_tokens=max(1, len(request.system_prompt + request.user_prompt) // 4), output_tokens=max(1, len(text) // 4))
+        usage = TokenUsage(
+            input_tokens=max(1, len(request.system_prompt + request.user_prompt) // 4),
+            output_tokens=max(1, len(text) // 4),
+        )
 
     response = CompletionResponse(
         text=text,

@@ -63,9 +63,8 @@ async def langsmith_status(settings: SettingsDep) -> LangsmithStatus:
     if not tracer.enabled and settings.langsmith_tracing:
         # Lifespan may not have run in tests — build from settings.
         tracer = build_langsmith_tracer(settings)
-    key_configured = (
-        settings.langsmith_api_key is not None
-        and bool(settings.langsmith_api_key.get_secret_value().strip())
+    key_configured = settings.langsmith_api_key is not None and bool(
+        settings.langsmith_api_key.get_secret_value().strip()
     )
     sdk_available = False
     if isinstance(tracer, ConfiguredLangsmithTracer):

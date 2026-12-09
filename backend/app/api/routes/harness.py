@@ -24,7 +24,9 @@ async def get_agent_harness_policy(
     try:
         agent = await registry.get(agent_id)
     except Exception as exc:  # noqa: BLE001 — registry raises AgentNotFoundError
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="agent not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="agent not found"
+        ) from exc
     tools = []
     if settings.mcp_enabled:
         views = await mcp_registry.list_tools(session, operator.id)
@@ -47,9 +49,7 @@ async def list_harness_executions(
     agent_id: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
 ) -> list[HarnessSnapshot]:
-    return SNAPSHOT_STORE.find(
-        task_id=task_id, node_key=node_key, agent_id=agent_id, limit=limit
-    )
+    return SNAPSHOT_STORE.find(task_id=task_id, node_key=node_key, agent_id=agent_id, limit=limit)
 
 
 @router.get("/agents/{agent_id}/tools")
@@ -63,7 +63,9 @@ async def list_agent_harness_tools(
     try:
         agent = await registry.get(agent_id)
     except Exception as exc:  # noqa: BLE001
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="agent not found") from exc
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="agent not found"
+        ) from exc
     tools = []
     if settings.mcp_enabled:
         views = await mcp_registry.list_tools(session, operator.id)

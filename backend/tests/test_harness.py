@@ -39,7 +39,9 @@ def _agent(*, tools: tuple[str, ...] = ()) -> AgentDefinition:
 
 def test_policy_allows_declared_mcp_tools_only() -> None:
     tools = [
-        McpToolDescriptor(server_id="demo", name="calculator_add", description="add", read_only=True),
+        McpToolDescriptor(
+            server_id="demo", name="calculator_add", description="add", read_only=True
+        ),
         McpToolDescriptor(
             server_id="demo",
             name="dangerous_write",
@@ -82,12 +84,8 @@ def test_approval_required_tools_block() -> None:
 
 def test_build_agent_executor_respects_harness_flag() -> None:
     providers = ProviderRegistry([FakeProvider()])
-    plain = build_agent_executor(
-        providers, Settings(_env_file=None, harness_enabled=False)
-    )
-    wrapped = build_agent_executor(
-        providers, Settings(_env_file=None, harness_enabled=True)
-    )
+    plain = build_agent_executor(providers, Settings(_env_file=None, harness_enabled=False))
+    wrapped = build_agent_executor(providers, Settings(_env_file=None, harness_enabled=True))
     assert type(plain) is AgentExecutor
     assert isinstance(wrapped, HarnessedAgentExecutor)
 
@@ -101,9 +99,7 @@ async def test_harnessed_executor_records_snapshot() -> None:
     executor = HarnessedAgentExecutor(
         providers,
         Settings(_env_file=None, harness_enabled=True),
-        mcp_tools=[
-            McpToolDescriptor(server_id="demo", name="calculator_add", read_only=True)
-        ],
+        mcp_tools=[McpToolDescriptor(server_id="demo", name="calculator_add", read_only=True)],
     )
     agent = _agent(tools=("calculator_add",))
     agent_input = AgentInput(

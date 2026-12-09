@@ -127,9 +127,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id", name=op.f("pk_mcp_tool_invocations")),
     )
     op.create_index("ix_mcp_tool_invocations_server_id", "mcp_tool_invocations", ["server_id"])
-    op.create_index(
-        "ix_mcp_tool_invocations_operator_id", "mcp_tool_invocations", ["operator_id"]
-    )
+    op.create_index("ix_mcp_tool_invocations_operator_id", "mcp_tool_invocations", ["operator_id"])
 
 
 def downgrade() -> None:

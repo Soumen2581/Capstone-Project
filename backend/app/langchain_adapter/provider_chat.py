@@ -136,7 +136,9 @@ def build_langchain_chat_model(
             except RuntimeError:
                 response = asyncio.run(_run())
                 return self._completion_to_result(response)
-            raise RuntimeError("ProviderBackedChatModel._generate cannot run inside an event loop; use ainvoke")
+            raise RuntimeError(
+                "ProviderBackedChatModel._generate cannot run inside an event loop; use ainvoke"
+            )
 
         async def _agenerate(
             self,

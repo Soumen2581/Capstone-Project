@@ -243,10 +243,7 @@ def _snapshot_key(task_id: uuid.UUID, node_key: str, attempt: int) -> str:
 
 def _harness_annex(tool_summaries: list[str], max_tool_calls: int) -> str:
     if not tool_summaries:
-        return (
-            "# Harness\n"
-            f"Tool calls are capped at {max_tool_calls}. No MCP tools are assigned."
-        )
+        return f"# Harness\nTool calls are capped at {max_tool_calls}. No MCP tools are assigned."
     lines = [
         "# Harness",
         f"Tool calls are capped at {max_tool_calls}. Assigned tools:",

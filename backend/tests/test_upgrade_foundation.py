@@ -62,8 +62,7 @@ def test_assemble_context_respects_char_budget() -> None:
     )
     huge = "x" * 5_000
     upstream = tuple(
-        UpstreamResult(node_key=f"n{i}", agent_id="a", payload={"text": huge})
-        for i in range(8)
+        UpstreamResult(node_key=f"n{i}", agent_id="a", payload={"text": huge}) for i in range(8)
     )
     agent_input = AgentInput(
         task_id=uuid.uuid4(),
@@ -73,8 +72,7 @@ def test_assemble_context_respects_char_budget() -> None:
         upstream=upstream,
     )
     tools = [
-        McpToolDescriptor(server_id="demo", name=f"t{i}", description="d" * 200)
-        for i in range(30)
+        McpToolDescriptor(server_id="demo", name=f"t{i}", description="d" * 200) for i in range(30)
     ]
     ctx = assemble_context(agent, agent_input, tools=tools, char_budget=3_000)
     assert len(str(ctx.model_dump())) <= 3_500
