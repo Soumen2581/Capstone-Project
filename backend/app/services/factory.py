@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.registry import DatabaseAgentRegistry, OverlayAgentRegistry
 from app.core.config import Settings
+from app.harness.executor import build_agent_executor
 from app.orchestration.capability_analysis import (
     CapabilityAnalyser,
     HeuristicCapabilityAnalyser,
@@ -21,7 +22,6 @@ from app.orchestration.planner import WorkflowPlanner
 from app.orchestration.selection import AgentSelector
 from app.providers.registry import ProviderRegistry
 from app.schemas.agent import AgentDefinition
-from app.harness.executor import build_agent_executor
 from app.services.collaboration import Collaboration
 from app.services.orchestration_service import OrchestrationService
 from app.services.workflow_repository import WorkflowRepository

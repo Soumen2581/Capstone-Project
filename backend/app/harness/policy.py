@@ -50,7 +50,7 @@ def policy_for_agent(
         denied_tools=denied,
         read_only_tools=read_only,
         approval_required_tools=approval,
-        max_tool_calls=max(5, min(50, int(20))),
+        max_tool_calls=max(5, min(50, 20)),
         max_duration_seconds=float(agent.limits.timeout_seconds),
     )
 

@@ -149,7 +149,7 @@ class NoopLangsmithTracer:
         self,
         name: str,
         *,
-        inputs: dict[str, Any] | None = None,
+        inputs: dict[str, Any] | None = None,  # noqa: ARG002 — protocol parity
         parent_run_id: str | None = None,
         **metadata: Any,
     ) -> TraceSpanHandle:
@@ -162,10 +162,10 @@ class NoopLangsmithTracer:
         )
         return TraceSpanHandle(self, span)
 
-    def recent_spans(self, *, limit: int = 20) -> list[TraceSpan]:
+    def recent_spans(self, *, limit: int = 20) -> list[TraceSpan]:  # noqa: ARG002
         return []
 
-    def record_span(self, span: TraceSpan) -> None:
+    def record_span(self, span: TraceSpan) -> None:  # noqa: ARG002
         return None
 
 

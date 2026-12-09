@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 
 from app.core.config import Settings
+from app.domain.enums import Capability
 from app.harness.context import assemble_context
 from app.harness.types import ToolPermissionPolicy
 from app.mcp.client import DisabledMcpClientManager, build_mcp_client_manager
@@ -12,7 +13,6 @@ from app.mcp.types import McpToolDescriptor
 from app.observability.langsmith import NoopLangsmithTracer, build_langsmith_tracer
 from app.schemas.agent import AgentDefinition, AgentLimits
 from app.schemas.execution import AgentInput, UpstreamResult
-from app.domain.enums import Capability
 
 
 def test_upgrade_flags_default_off_for_mcp_and_langchain() -> None:

@@ -53,9 +53,10 @@ def assert_http_endpoint(endpoint: str, *, allow_http_localhost: bool = True) ->
         raise ValueError("MCP HTTP endpoint is missing a host")
     if host in _BLOCKED_HOSTS:
         raise ValueError("MCP HTTP endpoint host is not allowed")
-    if parsed.scheme == "http":
-        if not allow_http_localhost or host not in {"localhost", "127.0.0.1", "mcp-demo"}:
-            raise ValueError("Non-local MCP HTTP endpoints must use https")
+    if parsed.scheme == "http" and (
+        not allow_http_localhost or host not in {"localhost", "127.0.0.1", "mcp-demo"}
+    ):
+        raise ValueError("Non-local MCP HTTP endpoints must use https")
     return cleaned.rstrip("/")
 
 

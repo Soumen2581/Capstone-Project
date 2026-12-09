@@ -7,6 +7,7 @@ as Bearer tokens when configured and never logged.
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 from typing import Any
 
@@ -77,10 +78,8 @@ class McpHttpClient:
             },
         )
         # Notification — ignore failures from servers that do not ack.
-        try:
+        with contextlib.suppress(McpHttpError):
             await self._rpc("notifications/initialized", {})
-        except McpHttpError:
-            pass
         self._initialized = True
 
     async def list_tools(self) -> list[McpToolDescriptor]:

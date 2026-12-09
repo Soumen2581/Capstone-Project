@@ -32,8 +32,8 @@ from app.schemas.execution import AgentInput
 
 _DEMO_DIR = Path(__file__).resolve().parents[2] / "services" / "mcp-demo"
 sys.path.insert(0, str(_DEMO_DIR))
-from server import app as demo_app  # noqa: E402
 import server as demo_server  # noqa: E402
+from server import app as demo_app  # noqa: E402
 
 
 def _agent(*, tools: tuple[str, ...] = ("calculator_add",)) -> AgentDefinition:

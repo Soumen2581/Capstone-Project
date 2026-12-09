@@ -111,8 +111,8 @@ def build_langchain_chat_model(
         def _generate(
             self,
             messages: list[BaseMessage],
-            stop: list[str] | None = None,
-            run_manager: CallbackManagerForLLMRun | None = None,
+            stop: list[str] | None = None,  # noqa: ARG002 — BaseChatModel signature
+            run_manager: CallbackManagerForLLMRun | None = None,  # noqa: ARG002
             **kwargs: Any,
         ) -> ChatResult:
             import asyncio
@@ -141,8 +141,8 @@ def build_langchain_chat_model(
         async def _agenerate(
             self,
             messages: list[BaseMessage],
-            stop: list[str] | None = None,
-            run_manager: Any = None,
+            stop: list[str] | None = None,  # noqa: ARG002 — BaseChatModel signature
+            run_manager: Any = None,  # noqa: ARG002
             **kwargs: Any,
         ) -> ChatResult:
             system, user = self._messages_to_prompts(messages)
