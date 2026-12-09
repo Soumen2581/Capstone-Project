@@ -1,4 +1,4 @@
-"""MCP client manager protocol — concrete SDK wiring lands in Phase 2."""
+"""MCP client manager factory — disabled unless ``MCP_ENABLED=true``."""
 
 from __future__ import annotations
 
@@ -9,8 +9,6 @@ from app.mcp.types import McpServerConfig, McpToolDescriptor
 
 
 class McpClientManager(Protocol):
-    """Connect, discover, invoke — never shells out outside the allowlist."""
-
     async def connect(self, server: McpServerConfig) -> None: ...
 
     async def disconnect(self, server_id: str) -> None: ...
@@ -54,8 +52,6 @@ class DisabledMcpClientManager:
 
 
 def build_mcp_client_manager(settings: Settings) -> McpClientManager:
-    """Factory kept import-safe: SDK-backed manager is selected only when enabled."""
-    if not settings.mcp_enabled:
-        return DisabledMcpClientManager(settings)
-    # Phase 2: return SdkMcpClientManager(settings)
-    return DisabledMcpClientManager(settings)
+    from app.mcp.manager import build_mcp_client_manager as _build
+
+    return _build(settings)

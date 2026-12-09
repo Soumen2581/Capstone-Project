@@ -5,6 +5,7 @@ Alembic autogenerate and the test schema creation rely on.
 """
 
 from app.models.agent import AgentCapabilityRecord, AgentRecord
+from app.models.mcp import McpServerRecord, McpToolInvocationRecord, McpToolRecord
 from app.models.network import (
     AgentMessageRecord,
     AgentPresenceRecord,
@@ -38,6 +39,9 @@ __all__ = [
     "ArtifactRecord",
     "DecisionRecord",
     "ExecutionRecord",
+    "McpServerRecord",
+    "McpToolInvocationRecord",
+    "McpToolRecord",
     "MemoryRecord",
     "ModelRecord",
     "NetworkEventRecord",

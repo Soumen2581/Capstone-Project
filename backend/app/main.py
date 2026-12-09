@@ -22,6 +22,7 @@ from app.api.routes import (
     capabilities,
     files,
     health,
+    mcp,
     metrics,
     network,
     providers,
@@ -168,6 +169,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.include_router(network.router)
     v1.include_router(auth.router)
     v1.include_router(files.router)
+    v1.include_router(mcp.router)
     app.include_router(v1)
 
     app.state.settings = settings
