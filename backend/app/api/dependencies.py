@@ -175,8 +175,12 @@ def get_repository(session: SessionDep) -> WorkflowRepository:
 RepositoryDep = Annotated[WorkflowRepository, Depends(get_repository)]
 
 
-def get_executor(providers: ProviderRegistryDep) -> AgentExecutor:
-    return AgentExecutor(providers)
+def get_executor(
+    providers: ProviderRegistryDep, settings: SettingsDep, session: SessionDep
+) -> AgentExecutor:
+    from app.harness.executor import build_agent_executor
+
+    return build_agent_executor(providers, settings, session=session)
 
 
 ExecutorDep = Annotated[AgentExecutor, Depends(get_executor)]

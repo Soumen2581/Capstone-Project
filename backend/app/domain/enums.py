@@ -260,3 +260,8 @@ class NetworkEventType(StrEnum):
     WORKFLOW_FAILED = "workflow_failed"
     WORKFLOW_COMPLETED = "workflow_completed"
     HUMAN_APPROVAL_REQUESTED = "human_approval_requested"
+    HARNESS_INITIALIZED = "harness_initialized"
+    HARNESS_COMPLETED = "harness_completed"
+    TOOL_INVOKED = "tool_invoked"
+    TOOL_DENIED = "tool_denied"
+    TOOL_APPROVAL_REQUIRED = "tool_approval_required"

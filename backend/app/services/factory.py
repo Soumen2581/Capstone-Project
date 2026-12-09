@@ -21,7 +21,7 @@ from app.orchestration.planner import WorkflowPlanner
 from app.orchestration.selection import AgentSelector
 from app.providers.registry import ProviderRegistry
 from app.schemas.agent import AgentDefinition
-from app.services.agent_executor import AgentExecutor
+from app.harness.executor import build_agent_executor
 from app.services.collaboration import Collaboration
 from app.services.orchestration_service import OrchestrationService
 from app.services.workflow_repository import WorkflowRepository
@@ -47,7 +47,7 @@ def build_engine(
     registry = DatabaseAgentRegistry(session)
     return WorkflowEngine(
         registry,
-        AgentExecutor(providers),
+        build_agent_executor(providers, settings, session=session),
         WorkflowRepository(session),
         collaboration=Collaboration(session, registry, providers=providers),
         max_parallel_agents=settings.max_parallel_agents,
@@ -69,7 +69,7 @@ def build_generative_engine(
     registry = OverlayAgentRegistry(DatabaseAgentRegistry(session), ephemeral)
     return WorkflowEngine(
         registry,
-        AgentExecutor(providers),
+        build_agent_executor(providers, settings, session=session),
         WorkflowRepository(session),
         collaboration=Collaboration(session, registry, providers=providers),
         max_parallel_agents=settings.max_parallel_agents,

@@ -113,6 +113,27 @@ async def invoke_mcp_tool(
 ) -> dict:
     _require_mcp(settings)
     try:
+        if body.agent_id and settings.harness_enabled:
+            from app.agents.registry import DatabaseAgentRegistry
+            from app.harness.tools import invoke_mcp_tool_with_policy
+
+            try:
+                agent = await DatabaseAgentRegistry(session).get(body.agent_id)
+            except Exception as exc:  # noqa: BLE001 — AgentNotFoundError
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND, detail="agent not found"
+                ) from exc
+            return await invoke_mcp_tool_with_policy(
+                session,
+                settings,
+                owner_id=operator.id,
+                agent=agent,
+                server_id=server_id,
+                tool_name=tool_name,
+                arguments=body.arguments,
+                workflow_id=body.workflow_id,
+                node_key=body.node_key,
+            )
         return await registry.invoke_tool(
             session, settings, operator.id, server_id, tool_name, body
         )
@@ -120,6 +141,8 @@ async def invoke_mcp_tool(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="not found") from exc
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
