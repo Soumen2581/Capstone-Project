@@ -8,14 +8,14 @@ Uses hand-rolled StructuredTool wrappers so we do not depend on the
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable, Coroutine
 from typing import Any
 
 from pydantic import BaseModel, Field, create_model
 
 from app.mcp.types import McpToolDescriptor
 
-ToolCaller = Callable[[str, str, dict[str, Any]], Awaitable[dict[str, Any]]]
+ToolCaller = Callable[[str, str, dict[str, Any]], Coroutine[Any, Any, dict[str, Any]]]
 
 
 def mcp_descriptors_to_langchain_tools(
@@ -47,7 +47,7 @@ def mcp_descriptors_to_langchain_tools(
         ) -> str:
             import asyncio
 
-            result = asyncio.run(call_tool(_server_id, _tool_name, dict(kwargs)))
+            result: dict[str, Any] = asyncio.run(call_tool(_server_id, _tool_name, dict(kwargs)))
             return json.dumps(result, default=str)
 
         tool = StructuredTool.from_function(
@@ -68,7 +68,7 @@ def try_langchain_mcp_session_tools(session: Any) -> list[Any] | None:
     to ``mcp_descriptors_to_langchain_tools``.
     """
     try:
-        from langchain.mcp import convert_mcp_tool_to_langchain_tool  # type: ignore[attr-defined]
+        from langchain.mcp import convert_mcp_tool_to_langchain_tool
     except ImportError:
         return None
     try:

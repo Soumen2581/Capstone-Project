@@ -45,6 +45,26 @@ files = ["app", "tests"]
 module = ["asyncpg.*"]
 ignore_missing_imports = true
 
+# Optional upgrade extras (requirements-mcp.txt) — not installed in default CI.
+[[tool.mypy.overrides]]
+module = [
+    "langchain",
+    "langchain.*",
+    "langchain_core",
+    "langchain_core.*",
+    "langsmith",
+    "langsmith.*",
+    "mcp",
+    "mcp.*",
+    "server",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["app.langchain_adapter.provider_chat"]
+# BaseChatModel is typed as Any when langchain_core is absent.
+disable_error_code = ["misc"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # "auto" keeps async tests free of per-test markers; sync tests are unaffected.

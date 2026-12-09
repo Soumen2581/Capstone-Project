@@ -59,7 +59,7 @@ async def list_agent_harness_tools(
     session: SessionDep,
     operator: OperatorDep,
     settings: SettingsDep,
-) -> dict:
+) -> dict[str, object]:
     try:
         agent = await registry.get(agent_id)
     except Exception as exc:  # noqa: BLE001

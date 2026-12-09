@@ -86,9 +86,10 @@ class McpHttpClient:
         if not self._initialized:
             await self.initialize()
         result = await self._rpc("tools/list", {})
-        tools_raw = []
+        tools_raw: list[Any] = []
         if isinstance(result, dict):
-            tools_raw = result.get("tools") or []
+            raw = result.get("tools") or []
+            tools_raw = list(raw) if isinstance(raw, list) else []
         out: list[McpToolDescriptor] = []
         for item in tools_raw:
             if not isinstance(item, dict) or not item.get("name"):

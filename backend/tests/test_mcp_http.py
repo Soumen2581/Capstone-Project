@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import cast
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -41,15 +42,15 @@ async def test_demo_mcp_initialize_list_and_calculator(tmp_path: Path) -> None:
         # Monkeypatch the client's POST to use our ASGI client.
         original_rpc = client._rpc
 
-        async def _rpc(method: str, params: dict | None = None):
-            payload: dict = {"jsonrpc": "2.0", "id": 1, "method": method}
+        async def _rpc(method: str, params: dict[str, object] | None = None) -> object | None:
+            payload: dict[str, object] = {"jsonrpc": "2.0", "id": 1, "method": method}
             if params is not None:
                 payload["params"] = params
             response = await http.post("/mcp", json=payload)
             assert response.status_code == 200
             body = response.json()
             assert "error" not in body or not body["error"]
-            return body.get("result")
+            return cast(object | None, body.get("result"))
 
         client._rpc = _rpc  # type: ignore[method-assign]
         await client.initialize()
@@ -67,8 +68,8 @@ async def test_demo_mcp_initialize_list_and_calculator(tmp_path: Path) -> None:
         info = await client.call_tool("project_info", {})
         assert info["structuredContent"]["product"] == "Agent Mesh"
 
-        # silence unused
-        assert original_rpc
+        # keep a reference so the monkeypatch is intentional
+        assert original_rpc is not None
 
 
 def test_stdio_allowlist_enforced() -> None:
@@ -92,5 +93,9 @@ def test_redact_arguments_hides_secrets() -> None:
     )
     assert meta["api_key"] == {"redacted": True, "type": "str"}
     assert meta["a"] == 1
-    assert meta["note"]["length"] == 200
-    assert meta["nested"]["type"] == "object"
+    note = meta["note"]
+    nested = meta["nested"]
+    assert isinstance(note, dict)
+    assert isinstance(nested, dict)
+    assert note["length"] == 200
+    assert nested["type"] == "object"

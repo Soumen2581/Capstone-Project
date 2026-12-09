@@ -9,6 +9,7 @@ from __future__ import annotations
 import sys
 import uuid
 from pathlib import Path
+from typing import cast
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -66,15 +67,15 @@ async def test_upgrade_path_mcp_demo_plus_fake_provider_harness(tmp_path: Path) 
     async with AsyncClient(transport=transport, base_url="http://mcp-demo") as http:
         client = McpHttpClient("http://mcp-demo")
 
-        async def _rpc(method: str, params: dict | None = None):
-            payload: dict = {"jsonrpc": "2.0", "id": 1, "method": method}
+        async def _rpc(method: str, params: dict[str, object] | None = None) -> object | None:
+            payload: dict[str, object] = {"jsonrpc": "2.0", "id": 1, "method": method}
             if params is not None:
                 payload["params"] = params
             response = await http.post("/mcp", json=payload)
             assert response.status_code == 200
             body = response.json()
             assert not body.get("error")
-            return body.get("result")
+            return cast(object | None, body.get("result"))
 
         client._rpc = _rpc  # type: ignore[method-assign]
         await client.initialize()
@@ -177,7 +178,7 @@ async def test_harness_allows_permitted_tool_through_stub_registry(
     session = MagicMock()
     settings = Settings(_env_file=None, environment="test", harness_enabled=True)
 
-    async def _invoke(*_args, **_kwargs):
+    async def _invoke(*_args: object, **_kwargs: object) -> dict[str, object]:
         return {"structuredContent": {"sum": 7}}
 
     monkeypatch.setattr(

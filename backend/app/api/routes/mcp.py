@@ -110,7 +110,7 @@ async def invoke_mcp_tool(
     session: SessionDep,
     operator: OperatorDep,
     settings: SettingsDep,
-) -> dict:
+) -> dict[str, object]:
     _require_mcp(settings)
     try:
         if body.agent_id and settings.harness_enabled:

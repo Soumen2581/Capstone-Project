@@ -137,11 +137,17 @@ async def test_harness_langchain_path_succeeds_when_installed() -> None:
 async def test_mcp_descriptors_become_langchain_tools() -> None:
     from app.langchain_adapter.mcp_tools import mcp_descriptors_to_langchain_tools
 
-    calls: list[tuple[str, str, dict]] = []
+    calls: list[tuple[str, str, dict[str, object]]] = []
 
-    async def call_tool(server_id: str, tool_name: str, arguments: dict) -> dict:
+    async def call_tool(
+        server_id: str, tool_name: str, arguments: dict[str, object]
+    ) -> dict[str, object]:
         calls.append((server_id, tool_name, arguments))
-        return {"sum": arguments.get("a", 0) + arguments.get("b", 0)}
+        a = arguments.get("a", 0)
+        b = arguments.get("b", 0)
+        assert isinstance(a, (int, float))
+        assert isinstance(b, (int, float))
+        return {"sum": a + b}
 
     tools = mcp_descriptors_to_langchain_tools(
         [
