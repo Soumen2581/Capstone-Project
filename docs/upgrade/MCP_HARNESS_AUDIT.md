@@ -4,7 +4,7 @@
 **Base commit audited:** `043c4e9` (`origin/master` — includes PR #9)  
 **Personal repo:** https://github.com/Soumen2581/Capstone-Project  
 **Course remote (read-only):** https://github.com/htmw/F2026-T2-Phoenix  
-**Status:** Audit only. No MCP / LangChain / LangSmith code exists yet on `master`.
+**Status:** Audit complete. Implementation delivered on `feature/mcp-agent-harness-langsmith` (Phases 0–7). See [README.md](README.md).
 
 ---
 

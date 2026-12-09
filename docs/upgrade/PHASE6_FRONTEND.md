@@ -25,4 +25,4 @@ Branch: `feature/mcp-agent-harness-langsmith`
 
 ## Next (Phase 7)
 
-Harden: E2E with local MCP + FakeProvider, security pass, docs rollup.
+Done — see `PHASE7_HARDEN.md`.
