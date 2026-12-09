@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { AgentDrawer } from "@/components/AgentDrawer";
@@ -9,7 +10,6 @@ import { AgentStrip } from "@/components/AgentStrip";
 import { AppShell, type NavTab } from "@/components/AppShell";
 import { ChatThread } from "@/components/ChatThread";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
-import { McpServersPanel } from "@/components/McpServersPanel";
 import { MessagesPanel } from "@/components/MessagesPanel";
 import { OfficeAuthGate } from "@/components/OfficeAuthGate";
 import { SettingsPanel, type ProviderFeedback } from "@/components/SettingsPanel";
@@ -17,6 +17,11 @@ import { TaskComposer } from "@/components/TaskComposer";
 import { UsageBillingPanel } from "@/components/UsageBillingPanel";
 import { WorkflowBuilder } from "@/components/WorkflowBuilder";
 import { WorkflowProgress } from "@/components/WorkflowProgress";
+
+const McpServersPanel = dynamic(
+  () => import("@/components/McpServersPanel").then((mod) => mod.McpServersPanel),
+  { ssr: false, loading: () => null },
+);
 import { useWorkflowStream } from "@/hooks/useWorkflowStream";
 import {
   ApiError,

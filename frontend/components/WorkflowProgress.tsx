@@ -1,10 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo } from "react";
 
 import { CostSummary } from "@/components/CostSummary";
-import { HarnessNodeInspector } from "@/components/HarnessNodeInspector";
 import { rankNodes } from "@/lib/graph";
+
+const HarnessNodeInspector = dynamic(
+  () => import("@/components/HarnessNodeInspector").then((mod) => mod.HarnessNodeInspector),
+  { ssr: false, loading: () => null },
+);
 import type {
   NodeView,
   WorkflowStatus,

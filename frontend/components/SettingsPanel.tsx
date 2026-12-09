@@ -1,12 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState, type CSSProperties } from "react";
 
 import { AccountMenu } from "@/components/AccountMenu";
-import { ObservabilityPanel } from "@/components/ObservabilityPanel";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
+
+const ObservabilityPanel = dynamic(
+  () => import("@/components/ObservabilityPanel").then((mod) => mod.ObservabilityPanel),
+  { ssr: false, loading: () => null },
+);
 import { providerMeta, tierLabel } from "@/lib/providers";
 import type {
   AgentSummary,
