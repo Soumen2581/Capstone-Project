@@ -1,6 +1,6 @@
 # Phase 7 — Harden + docs rollup
 
-Branch: `feature/mcp-agent-harness-langsmith`
+Branch: `cursor/mcp-agent-harness-langsmith`
 
 ## Delivered
 

@@ -1,6 +1,6 @@
 # MCP + Agent Harness + LangChain + LangSmith upgrade
 
-Personal-repo upgrade on branch `feature/mcp-agent-harness-langsmith`.  
+Personal-repo upgrade on branch `cursor/mcp-agent-harness-langsmith`.  
 Course remote (`htmw/F2026-T2-Phoenix`) stays read-only — do not push there.
 
 ## Phase index

@@ -1,6 +1,6 @@
 # Phase 4 — Optional LangChain adapters
 
-Branch: `feature/mcp-agent-harness-langsmith`
+Branch: `cursor/mcp-agent-harness-langsmith`
 
 ## Delivered
 

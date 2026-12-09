@@ -1,6 +1,6 @@
 # Phase 6 — Frontend inspector surfaces
 
-Branch: `feature/mcp-agent-harness-langsmith`
+Branch: `cursor/mcp-agent-harness-langsmith`
 
 ## Delivered
 

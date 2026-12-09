@@ -44,7 +44,7 @@ make test-docker
 
 - `main` — releasable line used by this personal repo
 - `develop` — integration branch (created for CS 691 MAIN/DEVELOP organization)
-- `feature/mcp-agent-harness-langsmith` — optional MCP / harness / LangChain / LangSmith upgrade (see [`docs/upgrade/README.md`](upgrade/README.md))
+- `cursor/mcp-agent-harness-langsmith` — optional MCP / harness / LangChain / LangSmith upgrade (see [`docs/upgrade/README.md`](upgrade/README.md))
 
 Do not push to the course remote `htmw/F2026-T2-Phoenix` from this finalization workflow.
 

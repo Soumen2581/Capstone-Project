@@ -1,6 +1,6 @@
 # Phase 1 — Foundation (in progress)
 
-Branch: `feature/mcp-agent-harness-langsmith`  
+Branch: `cursor/mcp-agent-harness-langsmith`  
 Base: `043c4e9` (includes Sutej PR #9)
 
 ## Delivered

@@ -4,7 +4,7 @@
 **Base commit audited:** `043c4e9` (`origin/master` — includes PR #9)  
 **Personal repo:** https://github.com/Soumen2581/Capstone-Project  
 **Course remote (read-only):** https://github.com/htmw/F2026-T2-Phoenix  
-**Status:** Audit complete. Implementation delivered on `feature/mcp-agent-harness-langsmith` (Phases 0–7). See [README.md](README.md).
+**Status:** Audit complete. Implementation delivered on `cursor/mcp-agent-harness-langsmith` (Phases 0–7). See [README.md](README.md).
 
 ---
 
@@ -239,7 +239,7 @@ User brief (Tasks / Command or Build)
 8. **Phase 7 — Harden**  
    - E2E with real local MCP + mocked LLM; security review; docs  
 
-**Branch for implementation:** `feature/mcp-agent-harness-langsmith` off `043c4e9`.
+**Branch for implementation:** `cursor/mcp-agent-harness-langsmith` off `043c4e9`.
 
 ---
 

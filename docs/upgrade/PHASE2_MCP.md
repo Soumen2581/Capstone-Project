@@ -1,6 +1,6 @@
 # Phase 2 — MCP infrastructure
 
-Branch: `feature/mcp-agent-harness-langsmith`
+Branch: `cursor/mcp-agent-harness-langsmith`
 
 ## Delivered
 
