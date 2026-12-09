@@ -16,6 +16,7 @@ from app.harness.policy import policy_for_agent
 from app.harness.snapshots import SNAPSHOT_STORE, HarnessSnapshot
 from app.harness.types import HarnessExecutionState
 from app.mcp.types import McpToolDescriptor
+from app.observability.langsmith import LangsmithTracer, build_langsmith_tracer
 from app.providers.base import LLMProvider, ModelSpec
 from app.providers.registry import ProviderRegistry
 from app.schemas.agent import AgentDefinition
@@ -35,11 +36,13 @@ class HarnessedAgentExecutor(AgentExecutor):
         *,
         session: AsyncSession | None = None,
         mcp_tools: list[McpToolDescriptor] | None = None,
+        tracer: LangsmithTracer | None = None,
     ) -> None:
         super().__init__(providers)
         self._settings = settings
         self._session = session
         self._mcp_tools = list(mcp_tools or [])
+        self._tracer = tracer or build_langsmith_tracer(settings)
 
     def set_mcp_tools(self, tools: list[McpToolDescriptor]) -> None:
         self._mcp_tools = list(tools)
@@ -151,7 +154,32 @@ class HarnessedAgentExecutor(AgentExecutor):
             merged = f"{notes}\n\n{annex}".strip() if notes else annex
             enriched_input = agent_input.model_copy(update={"context_notes": merged[:4_000]})
 
-        output = await super().execute(agent, enriched_input, context)
+        span = self._tracer.start_span(
+            "harness.agent_attempt",
+            inputs={
+                "objective": agent_input.objective,
+                "node_key": agent_input.node_key,
+                "attempt": agent_input.attempt,
+            },
+            task_id=str(agent_input.task_id),
+            node_key=agent_input.node_key,
+            agent_id=agent.id,
+            run_id=key,
+        )
+        try:
+            output = await super().execute(agent, enriched_input, context)
+        except Exception as exc:
+            span.end(error=str(exc))
+            raise
+        span.end(
+            outputs={
+                "status": output.status.value,
+                "provider": output.provider,
+                "model": output.model,
+                "succeeded": output.succeeded,
+                "error": output.error.message if output.error else None,
+            }
+        )
 
         snapshot.provider = output.provider
         snapshot.model = output.model
@@ -174,6 +202,7 @@ class HarnessedAgentExecutor(AgentExecutor):
                 "provider": output.provider,
                 "model": output.model,
                 "error": snapshot.error,
+                "trace_run_id": span.run_id if self._tracer.enabled else None,
             },
         )
         logger.info(
@@ -183,6 +212,7 @@ class HarnessedAgentExecutor(AgentExecutor):
             state=snapshot.state.value,
             provider=output.provider,
             model=output.model,
+            trace_run_id=span.run_id if self._tracer.enabled else None,
         )
         return output
 
@@ -231,9 +261,15 @@ def build_agent_executor(
     *,
     session: AsyncSession | None = None,
     mcp_tools: list[McpToolDescriptor] | None = None,
+    tracer: LangsmithTracer | None = None,
 ) -> AgentExecutor:
+    active_tracer = tracer or build_langsmith_tracer(settings)
     if settings.harness_enabled:
         return HarnessedAgentExecutor(
-            providers, settings, session=session, mcp_tools=mcp_tools
+            providers,
+            settings,
+            session=session,
+            mcp_tools=mcp_tools,
+            tracer=active_tracer,
         )
     return AgentExecutor(providers)

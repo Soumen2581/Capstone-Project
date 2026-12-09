@@ -43,5 +43,4 @@ HARNESS_ENABLED=true
 
 ## Next (Phase 5)
 
-LangSmith tracing shim behind `LANGSMITH_TRACING` + API key; wrap attempt spans without
-changing execution semantics.
+Done — see `PHASE5_LANGSMITH.md`.

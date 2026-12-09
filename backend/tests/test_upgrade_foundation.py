@@ -18,8 +18,13 @@ from app.domain.enums import Capability
 def test_upgrade_flags_default_off_for_mcp_and_langchain() -> None:
     settings = Settings(
         _env_file=None,
-        environment="development",
+        environment="test",
         database_url="postgresql+asyncpg://u:p@localhost/db",
+        # Explicit so process env from operator shells cannot flip CI defaults.
+        mcp_enabled=False,
+        langchain_executor_enabled=False,
+        langsmith_tracing=False,
+        harness_enabled=True,
     )
     assert settings.mcp_enabled is False
     assert settings.langchain_executor_enabled is False

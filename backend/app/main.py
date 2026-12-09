@@ -26,6 +26,7 @@ from app.api.routes import (
     mcp,
     metrics,
     network,
+    observability,
     providers,
     runs,
     tasks,
@@ -34,6 +35,7 @@ from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
 from app.core.redis_client import close_redis, create_redis
 from app.database.session import create_engine, create_session_factory, session_scope
+from app.observability.langsmith import build_langsmith_tracer
 from app.providers.registry import build_provider_registry
 
 logger = get_logger(__name__)
@@ -54,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         # Log which providers are configured by name only -- never key material -- so
         # operators can diagnose "why was this provider unavailable" from the logs.
+        tracer = build_langsmith_tracer(settings)
+        app.state.langsmith_tracer = tracer
         logger.info(
             "application_starting",
             app=settings.app_name,
@@ -61,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             configured_providers=settings.configured_providers(),
             rate_limit_backend=settings.rate_limit_backend,
             rate_limit_enabled=settings.rate_limit_enabled,
+            langsmith_tracing=tracer.enabled,
         )
 
         if settings.seed_agents_on_startup:
@@ -172,6 +177,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     v1.include_router(files.router)
     v1.include_router(mcp.router)
     v1.include_router(harness.router)
+    v1.include_router(observability.router)
     app.include_router(v1)
 
     app.state.settings = settings
