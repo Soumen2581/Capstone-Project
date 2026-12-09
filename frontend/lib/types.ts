@@ -353,3 +353,88 @@ export type MetricsSummary = {
   retry_counts: Record<string, number>;
   failing_providers: Record<string, number>;
 };
+
+/** Phase 6 — MCP / harness / LangSmith inspector types */
+
+export type McpServerView = {
+  id: string;
+  name: string;
+  description: string;
+  transport: string;
+  endpoint: string | null;
+  command: string[];
+  enabled: boolean;
+  connection_status: string;
+  health_detail: string | null;
+  has_auth_token: boolean;
+  tool_count: number;
+  last_discovered_at: string | null;
+};
+
+export type McpToolView = {
+  server_id: string;
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  requires_approval: boolean;
+  read_only: boolean;
+  enabled: boolean;
+};
+
+export type McpServerCreate = {
+  id: string;
+  name: string;
+  description?: string;
+  transport: "streamable_http" | "stdio";
+  endpoint?: string | null;
+  command?: string[];
+  auth_token?: string | null;
+  enabled?: boolean;
+};
+
+export type HarnessSnapshotView = {
+  key: string;
+  task_id: string;
+  node_key: string;
+  agent_id: string;
+  agent_name: string;
+  state: string;
+  attempt: number;
+  provider: string | null;
+  model: string | null;
+  context_summary: Record<string, unknown>;
+  tool_policy: {
+    allowed_tools: string[];
+    denied_tools: string[];
+    approval_required_tools: string[];
+    max_tool_calls: number;
+  };
+  tool_call_count: number;
+  retry_count: number;
+  error: string | null;
+  started_at: string;
+  updated_at: string;
+};
+
+export type LangsmithStatusView = {
+  enabled: boolean;
+  tracing_flag: boolean;
+  api_key_configured: boolean;
+  project: string | null;
+  endpoint: string | null;
+  sdk_available: boolean;
+  recent_span_count: number;
+};
+
+export type TraceSpanView = {
+  name: string;
+  run_id: string;
+  started_at: string;
+  ended_at: string | null;
+  duration_ms: number | null;
+  metadata: Record<string, unknown>;
+  outputs: Record<string, unknown> | null;
+  error: string | null;
+  parent_run_id: string | null;
+  remote_run_id: string | null;
+};

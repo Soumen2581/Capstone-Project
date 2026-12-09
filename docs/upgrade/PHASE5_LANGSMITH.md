@@ -38,5 +38,5 @@ LANGSMITH_PROJECT=agent-office-local
 
 ## Next (Phase 6)
 
-Frontend: Developer MCP management, Runs node/harness inspector, Settings observability
-status + trace links.
+Done — see `PHASE6_FRONTEND.md`.
+

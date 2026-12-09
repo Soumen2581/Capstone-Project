@@ -9,6 +9,7 @@ import { AgentStrip } from "@/components/AgentStrip";
 import { AppShell, type NavTab } from "@/components/AppShell";
 import { ChatThread } from "@/components/ChatThread";
 import { ConversationSidebar } from "@/components/ConversationSidebar";
+import { McpServersPanel } from "@/components/McpServersPanel";
 import { MessagesPanel } from "@/components/MessagesPanel";
 import { OfficeAuthGate } from "@/components/OfficeAuthGate";
 import { SettingsPanel, type ProviderFeedback } from "@/components/SettingsPanel";
@@ -918,6 +919,7 @@ function OfficeWorkspace() {
               }
             }}
           />
+          <McpServersPanel />
           <details className="panel developer-enrollment-disclosure">
             <summary>
               <span>

@@ -3,6 +3,7 @@
 import { useMemo } from "react";
 
 import { CostSummary } from "@/components/CostSummary";
+import { HarnessNodeInspector } from "@/components/HarnessNodeInspector";
 import { rankNodes } from "@/lib/graph";
 import type {
   NodeView,
@@ -273,6 +274,11 @@ export function WorkflowProgress({
                     <pre className="details-block" style={{ marginTop: 8 }}>
                       {JSON.stringify(node.executions.at(-1), null, 2)}
                     </pre>
+                  )}
+                  {showAdvanced && (
+                    <div style={{ marginTop: 8 }}>
+                      <HarnessNodeInspector taskId={workflow.task_id} nodeKey={node.key} />
+                    </div>
                   )}
                 </div>
               </div>
