@@ -44,8 +44,23 @@ make test-docker
 
 - `main` — releasable line used by this personal repo
 - `develop` — integration branch (created for CS 691 MAIN/DEVELOP organization)
+- `cursor/mcp-agent-harness-langsmith` — optional MCP / harness / LangChain / LangSmith upgrade (see [`docs/upgrade/README.md`](upgrade/README.md))
 
 Do not push to the course remote `htmw/F2026-T2-Phoenix` from this finalization workflow.
+
+## Optional upgrade flags (MCP / harness / LangSmith)
+
+Defaults keep Demo Mode and CI unchanged. Enable locally only when needed:
+
+| Variable | Default | Notes |
+|----------|---------|-------|
+| `MCP_ENABLED` | `false` | Registry + `/api/v1/mcp/*` |
+| `MCP_STDIO_ALLOWLIST` | empty | Stdio transports refused until set |
+| `HARNESS_ENABLED` | `true` | Context / tool ACL around agent attempts |
+| `LANGCHAIN_EXECUTOR_ENABLED` | `false` | Needs `pip install -r backend/requirements-mcp.txt` |
+| `LANGSMITH_TRACING` | `false` | Needs API key; otherwise no-op |
+
+Compose service `mcp-demo` listens on `:8100` for a local streamable-HTTP MCP server.
 
 ## Technical paper
 

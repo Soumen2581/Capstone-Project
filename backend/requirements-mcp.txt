@@ -1,0 +1,18 @@
+# Optional MCP + LangChain + LangSmith extras.
+# Install only when enabling the upgrade features:
+#   pip install -r requirements-mcp.txt
+#
+# Kept separate from requirements.txt so Demo Mode / CI stay lean and unchanged.
+#
+# Pinning notes (Phase 1 — 2026-12):
+# - Official MCP Python SDK is `mcp` on PyPI. v2.x is current but pulls `httpx2`,
+#   which can conflict with this project's pinned `httpx==0.28.1`. Prefer the
+#   maintenance 1.x line until Phase 2 validates a v2 upgrade:
+#     mcp>=1.28.0,<2
+# - LangChain MCP lives in `langchain[mcp]>=1.4` (`langchain.mcp.MCPAdapter`) and
+#   is **beta**. Do not use the retired `langchain-mcp-adapters` package.
+# - LangSmith is optional; tracing is a no-op without LANGSMITH_API_KEY.
+
+mcp>=1.28.0,<2
+langchain[mcp]>=1.4.0,<2
+langsmith>=0.3.0,<1

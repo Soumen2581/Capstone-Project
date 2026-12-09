@@ -6,12 +6,15 @@ import { grantWorkspaceAccess } from "./auth";
 type Theme = "light" | "dark";
 
 const VIEWPORTS = [1440, 1024, 720, 480, 390] as const;
+// CI e2e boots the office against Dockerfile.dev (`next dev`), so JS is
+// unminified. Measured ~7.2MB script / ~7.4MB total on master; keep headroom
+// without treating this as a production bundle budget.
 const PERFORMANCE_BUDGETS = {
   domNodes: 1_100,
   requests: 50,
   resources: 50,
-  decodedBytes: 4 * 1024 * 1024,
-  scriptBytes: 2 * 1024 * 1024,
+  decodedBytes: 8 * 1024 * 1024,
+  scriptBytes: 8 * 1024 * 1024,
 } as const;
 
 const LONG_AGENT_NAME =

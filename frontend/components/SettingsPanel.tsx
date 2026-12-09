@@ -1,11 +1,17 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMemo, useState, type CSSProperties } from "react";
 
 import { AccountMenu } from "@/components/AccountMenu";
 import { ProviderIcon } from "@/components/ProviderIcon";
 import { ThemeToggle } from "@/components/ThemeToggle";
+
+const ObservabilityPanel = dynamic(
+  () => import("@/components/ObservabilityPanel").then((mod) => mod.ObservabilityPanel),
+  { ssr: false, loading: () => null },
+);
 import { providerMeta, tierLabel } from "@/lib/providers";
 import type {
   AgentSummary,
@@ -337,6 +343,8 @@ export function SettingsPanel({
         </div>
         {limits && <p className="settings-limit-summary">{limits.rate_remaining} of {limits.rate_limit} requests remain in this rate window{limits.budget_cap_usd != null ? ` · $${limits.budget_spent_usd.toFixed(2)} of $${limits.budget_cap_usd.toFixed(2)} budget used` : ""}</p>}
       </section>
+
+      <ObservabilityPanel />
 
       <section className="panel settings-advanced">
         <button type="button" className="advanced-toggle" onClick={onToggleAdvanced} aria-expanded={advancedOpen} aria-controls="advanced-routing-settings">
