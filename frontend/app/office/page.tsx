@@ -22,6 +22,7 @@ import {
   cancelWorkflow,
   connectProvider,
   controlNode,
+  deleteTaskAttachment,
   disconnectProvider,
   enrollAgent,
   getMailbox,
@@ -46,6 +47,7 @@ import {
   submitTask,
   testProvider,
   updateRoutingPolicy,
+  uploadTaskAttachment,
 } from "@/lib/api";
 import {
   conversationTips,
@@ -118,6 +120,8 @@ function OfficeWorkspace() {
   const [deskArtifacts, setDeskArtifacts] = useState<ArtifactView[]>([]);
   const [agentDetailsLoading, setAgentDetailsLoading] = useState(false);
   const [request, setRequest] = useState("");
+  const [taskFiles, setTaskFiles] = useState<File[]>([]);
+  const [uploadingAttachments, setUploadingAttachments] = useState(false);
   const [requireApproval, setRequireApproval] = useState(false);
   const [maxCost, setMaxCost] = useState("");
   const [actor, setActor] = useState("operator");
@@ -421,6 +425,7 @@ function OfficeWorkspace() {
     event.preventDefault();
     setError(null);
     setSubmitting(true);
+    const uploadedAttachmentIds: string[] = [];
     try {
       const parsedCost = maxCost.trim() === "" ? null : Number(maxCost);
       if (parsedCost !== null && (!Number.isFinite(parsedCost) || parsedCost <= 0)) {
@@ -431,16 +436,26 @@ function OfficeWorkspace() {
       // threaded endpoint until generative workflows can carry conversation context.
       if (!workflow) {
         const brief = request.trim();
+        if (taskFiles.length > 0) {
+          setUploadingAttachments(true);
+          for (const file of taskFiles) {
+            const uploaded = await uploadTaskAttachment(file);
+            uploadedAttachmentIds.push(uploaded.id);
+          }
+          setUploadingAttachments(false);
+        }
         setPendingTaskBrief(brief);
         const created = await submitGenerativeTask({
           request: brief,
           max_cost_usd: parsedCost,
+          attachment_ids: uploadedAttachmentIds,
         });
         setThreadHistory([]);
         setWorkflow(created);
         writeWorkflowToUrl(created.id);
         setComposerMode("followup");
         setRequest("");
+        setTaskFiles([]);
         setTab("home");
         void refreshOffice();
         void refreshConversations();
@@ -492,9 +507,15 @@ function OfficeWorkspace() {
       void refreshConversations();
       void listAgents().then(setAgents);
     } catch (cause) {
+      // A multi-file upload can fail after earlier files were stored. Clean those
+      // unattached rows up before leaving the local selection in place for a retry.
+      // If task creation succeeded but its response was lost, the backend's in-use
+      // guard returns 409 and preserves the bound files.
+      await Promise.allSettled(uploadedAttachmentIds.map(deleteTaskAttachment));
       setError(cause instanceof ApiError || cause instanceof Error ? cause.message : "Submit failed");
     } finally {
       setPendingTaskBrief(null);
+      setUploadingAttachments(false);
       setSubmitting(false);
     }
   };
@@ -692,6 +713,7 @@ function OfficeWorkspace() {
     setThreadHistory([]);
     setPendingTaskBrief(null);
     setRequest("");
+    setTaskFiles([]);
     setComposerMode("new");
     setAdvancedComposer(false);
     setTab("home");
@@ -720,6 +742,7 @@ function OfficeWorkspace() {
       writeWorkflowToUrl(id);
       setComposerMode("followup");
       setRequest("");
+      setTaskFiles([]);
       setTab(destination);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Failed to open chat");
@@ -809,6 +832,9 @@ function OfficeWorkspace() {
       maxCost={maxCost}
       onMaxCost={setMaxCost}
       freeOnlyBlocked={workflow ? freeOnlyBlocked : null}
+      taskFiles={taskFiles}
+      onTaskFiles={setTaskFiles}
+      uploadingAttachments={uploadingAttachments}
       onSubmit={(event) => void onSubmit(event)}
       />
     );

@@ -8,6 +8,7 @@ import { formatWhen } from "@/lib/office";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { CostSummary, formatUsd } from "@/components/CostSummary";
 import { FileDeliverables } from "@/components/FileDeliverables";
+import { TaskAttachmentSummary } from "@/components/TaskAttachmentPicker";
 import {
   extractDeliverableFiles,
   fileReplySummary,
@@ -400,6 +401,7 @@ function TurnView({
     <section className="chat-turn">
       <article className="chat-bubble user">
         <div className="chat-body">{turn.request}</div>
+        <TaskAttachmentSummary attachments={turn.attachments ?? []} />
       </article>
 
       <TeamRunSummary

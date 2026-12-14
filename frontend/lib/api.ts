@@ -16,6 +16,7 @@ import type {
   ProviderStatus,
   RoutingPolicy,
   RoutingStrategy,
+  TaskAttachment,
   NetworkEvent,
   WorkflowStreamEvent,
   WorkflowView,
@@ -149,11 +150,13 @@ async function requestAttempt<T>(
   canRefresh: boolean,
 ): Promise<T> {
   const authHeaders = await authenticationHeaders();
+  const isFormData =
+    typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: "include",
     headers: {
-      "Content-Type": "application/json",
+      ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...authHeaders,
       ...(init?.headers ?? {}),
     },
@@ -386,15 +389,35 @@ export async function getThread(id: string): Promise<WorkflowView[]> {
   return request<WorkflowView[]>(`/api/v1/workflows/${id}/thread`);
 }
 
+export async function uploadTaskAttachment(file: File): Promise<TaskAttachment> {
+  const form = new FormData();
+  form.append("file", file, file.name);
+  return request<TaskAttachment>("/api/v1/attachments", {
+    method: "POST",
+    body: form,
+  });
+}
+
+export async function deleteTaskAttachment(id: string): Promise<void> {
+  return request<void>(`/api/v1/attachments/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
 export async function submitGenerativeTask(body: {
   request: string;
   max_cost_usd: number | null;
+  attachment_ids?: string[];
 }): Promise<WorkflowView> {
   // The durable workflow shell is returned before team design starts. Progress arrives
   // on the authenticated workflow event stream below.
   return request<WorkflowView>("/api/v1/tasks/generative?wait=false", {
     method: "POST",
-    body: JSON.stringify({ request: body.request, max_cost_usd: body.max_cost_usd }),
+    body: JSON.stringify({
+      request: body.request,
+      max_cost_usd: body.max_cost_usd,
+      attachment_ids: body.attachment_ids ?? [],
+    }),
   });
 }
 

@@ -39,14 +39,6 @@ Improved **consistency**, **scalability**, and reduced **wasted spend** through 
 <table>
   <tr>
     <td align="center" colspan="3">
-      <img src="https://github.com/Sutej12/agent-mesh/raw/main/docs/wiki/team/henry-wong.jpg" width="200" height="250" alt="Henry Wong" /><br/>
-      <b>Henry Wong</b><br/>
-      (<a href="mailto:hwong@pace.edu">hwong@pace.edu</a>)<br/>
-      AI/ML Advisor
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="3">
       <img src="https://github.com/Sutej12/agent-mesh/raw/main/docs/wiki/team/dhwani-dobariya.jpg" width="200" height="250" alt="Dhwani Dobariya" /><br/>
       <b>Dhwani Dobariya</b><br/>
       (<a href="https://github.com/DhwaniDobariya">DhwaniDobariya</a>)<br/>
@@ -255,15 +247,14 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 2e. [Sprint 2 Front-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/frontend) | [Sprint 2 Back-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/backend)
 
 ### Sprint 3
-> Links are ready; upload artifacts when available. Tracker: [`MISSING_SUBMISSION_FILES.md`](https://github.com/Sutej12/agent-mesh/blob/main/MISSING_SUBMISSION_FILES.md).
 
 #### Sprint 3 Presentation Video
-- Watch: *(add YouTube URL when published)*
-- [Download Sprint 3 Presentation Video](https://github.com/Sutej12/agent-mesh/releases/download/sprint-3/AgentMesh_Sprint3_Presentation.mp4)
+- [Watch Sprint 3 Presentation Video](https://www.youtube.com/watch?v=vO3v7fNLRxo)
+- [Download Sprint 3 Presentation Video](../sprints/AgentMesh_Sprint3_Presentation.mp4?raw=1)
 3a. [View Sprint 3 Presentation Slides as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf)
 3b. [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx)
 #### Live Demo
-3d. [Watch Sprint 3 Demo](#) | [Download Sprint 3 Demo (mp4)](https://github.com/Sutej12/agent-mesh/raw/main/docs/sprints/AgentMesh_Sprint3_Demo.mp4)
+3d. [Watch Sprint 3 Demo](https://www.youtube.com/watch?v=rjkhmR2De0c) | [Download Sprint 3 Demo (mp4)](../sprints/AgentMesh_Sprint3_LiveDemo.mp4?raw=1)
 3e. [Front-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/frontend) | [Back-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/backend)
 #### Status notes
 - Implementation notes: [SPRINT_3_STATUS.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_STATUS.md) · [SPRINT_3_READINESS.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_READINESS.md) · [SPRINT_3_IMPLEMENTATION_ROADMAP.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_IMPLEMENTATION_ROADMAP.md)
@@ -281,7 +272,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 - [Sprint 2 Burndown Chart](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-burndown.png) | [Sprint 2 Completed Tasks](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-completed-tasks.png) (SCRUM board)
 
 ### Sprint 3
-- [Sprint 3 Burndown Chart](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/wiki/sprints/sprint-3-burndown.png) | [Sprint 3 Completed Tasks](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/wiki/sprints/sprint-3-completed-tasks.png)
+- [Sprint 3 Burndown Chart](sprints/sprint-3-burndown.jpeg) | [Sprint 3 Completed Tasks](sprints/sprint-3-completed-tasks.md)
 
 ## Sprint Planning
 
@@ -292,7 +283,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 1. [Watch Sprint 2 Planning Video](https://www.youtube.com/watch?v=xgsjFYFc9og) | [Download mp4 File](https://github.com/Sutej12/agent-mesh/releases/download/sprint-2/AgentMesh_Sprint2_Planning.mp4)
 
 ### Sprint 3
-1. [Watch Sprint 3 Planning Video](https://www.youtube.com/watch?v=fv-39CC3rrE)
+1. [Watch Sprint 3 Planning Video](https://www.youtube.com/watch?v=fv-39CC3rrE) | [Download mp4 File](../sprints/AgentMesh_Sprint3_Planning.mp4?raw=1)
 
 ## Retrospectives
 
@@ -306,7 +297,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 1. [Watch Sprint 2 Retrospective Video](https://www.youtube.com/watch?v=twiKLbI92vU) | [Download mp4 File](https://github.com/Sutej12/agent-mesh/releases/download/sprint-2/AgentMesh_Sprint2_Retrospective.mp4)
 
 ### Sprint 3
-1. [Watch Sprint 3 Retrospective Video](https://www.youtube.com/watch?v=zk4H4GMhN2Q)
+1. [Watch Sprint 3 Retrospective Video](https://www.youtube.com/watch?v=zk4H4GMhN2Q) | [Download mp4 File](../sprints/AgentMesh_Sprint3_Retrospective.mp4?raw=1)
 
 ## Team Working Agreement
 [Team Working Agreement as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/Teamwork_Agreement_Team2_Phoenix.pdf) | [Team Working Agreement (markdown)](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/team-working-agreement.md)

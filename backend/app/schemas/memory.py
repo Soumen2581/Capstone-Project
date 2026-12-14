@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.domain.enums import (
     AgentRuntimeStatus,
@@ -57,6 +57,13 @@ class ArtifactCreate(BaseModel):
     content_type: str | None = None
     extra: dict[str, object] = Field(default_factory=dict)
     size_bytes: int = Field(default=0, ge=0)
+
+    @field_validator("uri")
+    @classmethod
+    def _reserve_private_attachment_scheme(cls, value: str) -> str:
+        if value.casefold().startswith("attachment://"):
+            raise ValueError("attachment:// URIs are reserved for private task uploads")
+        return value
 
 
 class ArtifactView(BaseModel):

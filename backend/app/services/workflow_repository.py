@@ -35,7 +35,7 @@ from app.models.workflow import (
     WorkflowRecord,
 )
 from app.schemas.agent import AgentDefinition
-from app.schemas.execution import AgentOutput
+from app.schemas.execution import AgentOutput, InputAttachment
 from app.schemas.workflow import (
     AgentSelection,
     EdgeCondition,
@@ -44,6 +44,12 @@ from app.schemas.workflow import (
     WorkflowEdge,
     WorkflowNode,
     WorkflowPlan,
+)
+from app.services.attachments import (
+    load_task_attachments as load_bound_task_attachments,
+)
+from app.services.attachments import (
+    validate_and_bind_task_attachments,
 )
 
 
@@ -91,7 +97,38 @@ class WorkflowRepository:
         )
         self._session.add(task)
         await self._session.flush()
+        attachments = await validate_and_bind_task_attachments(
+            self._session,
+            task.id,
+            request.attachment_ids,
+            owner_id,
+        )
+        if attachments:
+            # Safe metadata is copied onto the task snapshot so every existing workflow
+            # response can render its source files without loading private blob rows.
+            # Raw bytes and extracted spreadsheet content remain in ``artifact_blobs``.
+            task.parameters = {
+                **task.parameters,
+                "attachments": [view.model_dump(mode="json") for view in attachments],
+            }
+            await self._session.flush()
         return task
+
+    async def load_task_attachments(self, task_id: uuid.UUID) -> tuple[InputAttachment, ...]:
+        """Load private task inputs into the provider-neutral execution contract."""
+        attachments = await load_bound_task_attachments(self._session, task_id, full=True)
+        return tuple(
+            InputAttachment(
+                id=attachment.id,
+                filename=attachment.filename,
+                content_type=attachment.content_type,
+                kind="image" if attachment.attachment_type == "image" else "spreadsheet",
+                size_bytes=attachment.size_bytes,
+                extracted_text=attachment.extracted_text,
+                data=attachment.image_bytes,
+            )
+            for attachment in attachments
+        )
 
     async def set_task_status(self, task_id: uuid.UUID, status: TaskStatus) -> None:
         task = await self._session.get(TaskRecord, task_id)

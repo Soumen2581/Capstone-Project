@@ -250,6 +250,223 @@ test.describe("Agent Mesh smoke (J-2)", () => {
     ).toBeVisible();
   });
 
+  test("selects, validates, and removes task attachments accessibly", async ({ page }) => {
+    await page.goto("/office");
+    await expect(page.getByTestId("command-form")).toBeVisible({ timeout: 30_000 });
+
+    const input = page.getByTestId("task-attachments-input");
+    await input.setInputFiles([
+      { name: "product-photo.png", mimeType: "image/png", buffer: Buffer.from("png") },
+      { name: "quarterly-results.csv", mimeType: "text/csv", buffer: Buffer.from("a,b\n1,2") },
+      {
+        name: "forecast.xlsx",
+        mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        buffer: Buffer.from("xlsx"),
+      },
+    ]);
+
+    await expect(page.getByText("product-photo.png", { exact: true })).toBeVisible();
+    await expect(page.getByText("quarterly-results.csv", { exact: true })).toBeVisible();
+    await expect(page.getByText("forecast.xlsx", { exact: true })).toBeVisible();
+    await expect(page.getByText("3 files attached.", { exact: true })).toBeAttached();
+
+    await page.getByRole("button", { name: "Remove quarterly-results.csv" }).click();
+    await expect(page.getByText("quarterly-results.csv", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Attach files" })).toBeFocused();
+
+    await input.setInputFiles({
+      name: "notes.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from("not supported"),
+    });
+    await expect(
+      page
+        .getByRole("alert")
+        .filter({ hasText: "notes.txt is not supported. Use PNG, JPEG, WebP, CSV, or XLSX." }),
+    ).toBeVisible();
+
+    await input.setInputFiles(
+      [1, 2, 3, 4].map((index) => ({
+        name: `extra-${index}.csv`,
+        mimeType: "text/csv",
+        buffer: Buffer.from(`value\n${index}`),
+      })),
+    );
+    await expect(page.getByTestId("task-attachment")).toHaveCount(5);
+    await expect(
+      page.getByRole("alert").filter({ hasText: "You can attach up to 5 files." }),
+    ).toBeVisible();
+
+    const accessibility = await new AxeBuilder({ page })
+      .include("[data-testid='command-form']")
+      .analyze();
+    expect(
+      accessibility.violations.filter((violation) =>
+        ["serious", "critical"].includes(violation.impact ?? ""),
+      ),
+    ).toEqual([]);
+  });
+
+  test("uploads attachments before creating a task and clears them after success", async ({
+    page,
+  }) => {
+    const uploadedIds = [
+      "20000000-0000-4000-8000-000000000001",
+      "20000000-0000-4000-8000-000000000002",
+    ];
+    const persistedAttachments = [
+      {
+        id: uploadedIds[0],
+        filename: "products.csv",
+        content_type: "text/csv",
+        attachment_type: "csv",
+        size_bytes: 8,
+        sha256: "hash-1",
+        metadata: {},
+        created_at: new Date().toISOString(),
+      },
+      {
+        id: uploadedIds[1],
+        filename: "product.png",
+        content_type: "image/png",
+        attachment_type: "image",
+        size_bytes: 8,
+        sha256: "hash-2",
+        metadata: {},
+        created_at: new Date().toISOString(),
+      },
+    ];
+    const uploadContentTypes: string[] = [];
+    let uploadIndex = 0;
+    let submittedAttachmentIds: string[] = [];
+
+    await page.route("**/api/v1/attachments", (route) => {
+      const attachment = persistedAttachments[uploadIndex] ?? persistedAttachments[0];
+      uploadContentTypes.push(route.request().headers()["content-type"] ?? "");
+      uploadIndex += 1;
+      return route.fulfill({
+        status: 201,
+        contentType: "application/json",
+        body: JSON.stringify(attachment),
+      });
+    });
+    const brief = "Classify the image and summarize the accompanying product data.";
+    await page.route("**/api/v1/tasks/generative?wait=false", (route) => {
+      const body = route.request().postDataJSON() as { attachment_ids?: string[] };
+      submittedAttachmentIds = body.attachment_ids ?? [];
+      return route.fulfill({
+        status: 202,
+        contentType: "application/json",
+        body: JSON.stringify({ ...completedWorkflow(brief), attachments: persistedAttachments }),
+      });
+    });
+
+    await page.goto("/office");
+    await page.getByTestId("task-attachments-input").setInputFiles([
+      { name: "products.csv", mimeType: "text/csv", buffer: Buffer.from("sku,name\n1,A") },
+      { name: "product.png", mimeType: "image/png", buffer: Buffer.from("png") },
+    ]);
+    await page.getByTestId("request-input").fill(brief);
+    await page.getByTestId("assign-work").click();
+
+    await expect.poll(() => uploadIndex).toBe(2);
+    expect(uploadContentTypes).toHaveLength(2);
+    expect(uploadContentTypes.every((value) => value.startsWith("multipart/form-data;"))).toBe(
+      true,
+    );
+    expect(submittedAttachmentIds).toEqual(uploadedIds);
+    await expect(page.getByRole("list", { name: "Source files" })).toBeVisible();
+    await expect(page.getByText("products.csv", { exact: true })).toBeVisible();
+    await expect(page.getByText("product.png", { exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "New task" }).click();
+    await expect(page.getByTestId("task-attachment")).toHaveCount(0);
+  });
+
+  test("keeps selected files when an attachment upload fails", async ({ page }) => {
+    let taskRequests = 0;
+    let uploadRequests = 0;
+    const storedId = "20000000-0000-4000-8000-000000000099";
+    const deletedIds: string[] = [];
+    await page.route("**/api/v1/attachments", (route) => {
+      uploadRequests += 1;
+      return route.fulfill(
+        uploadRequests === 1
+          ? {
+              status: 201,
+              contentType: "application/json",
+              body: JSON.stringify({
+                id: storedId,
+                filename: "analysis.csv",
+                content_type: "text/csv",
+                attachment_type: "csv",
+                size_bytes: 9,
+                sha256: "a".repeat(64),
+                metadata: {},
+                created_at: new Date().toISOString(),
+              }),
+            }
+          : {
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "The file could not be uploaded. Try again." }),
+            },
+      );
+    });
+    await page.route("**/api/v1/attachments/*", (route) => {
+      if (route.request().method() === "DELETE") {
+        deletedIds.push(route.request().url().split("/").pop() ?? "");
+      }
+      return route.fulfill({ status: 204 });
+    });
+    await page.route("**/api/v1/tasks/generative?wait=false", (route) => {
+      taskRequests += 1;
+      return route.abort();
+    });
+
+    await page.goto("/office");
+    await page.getByTestId("task-attachments-input").setInputFiles([
+      {
+        name: "analysis.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("amount\n12"),
+      },
+      {
+        name: "comparison.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("amount\n18"),
+      },
+    ]);
+    await page.getByTestId("request-input").fill("Analyze this dataset and flag anomalies.");
+    await page.getByTestId("assign-work").click();
+
+    await expect(
+      page.getByRole("alert").filter({ hasText: "The file could not be uploaded" }),
+    ).toBeVisible();
+    await expect(page.getByText("analysis.csv", { exact: true })).toBeVisible();
+    await expect(page.getByText("comparison.csv", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Attach files" })).toBeEnabled();
+    expect(deletedIds).toEqual([storedId]);
+    expect(taskRequests).toBe(0);
+  });
+
+  test("attachment controls fit the task composer at 390px", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/office");
+    await page.getByTestId("task-attachments-input").setInputFiles({
+      name: "a-very-long-quarterly-analysis-source-filename-that-must-truncate.xlsx",
+      mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      buffer: Buffer.from("xlsx"),
+    });
+
+    await expect(page.getByRole("button", { name: /Remove a-very-long/ })).toHaveCSS(
+      "height",
+      "44px",
+    );
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  });
+
   test("fresh submission shows an honest team-creation state", async ({ page }) => {
     let releaseResponse: () => void = () => undefined;
     const responseGate = new Promise<void>((resolve) => {

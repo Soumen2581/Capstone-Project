@@ -16,6 +16,17 @@ export type WorkflowStatus =
   | "failed"
   | "cancelled";
 
+export type TaskAttachment = {
+  id: string;
+  filename: string;
+  content_type: string;
+  attachment_type: "image" | "spreadsheet" | "csv";
+  size_bytes: number;
+  sha256: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
 export type ModelCallSummary = {
   provider: string;
   model: string;
@@ -83,6 +94,7 @@ export type WorkflowView = {
   task_id: string;
   status: WorkflowStatus;
   request: string;
+  attachments?: TaskAttachment[];
   owner_id?: string;
   parent_workflow_id?: string | null;
   nodes: NodeView[];

@@ -7,6 +7,7 @@ onto ``CompletionResponse`` / ``ProviderError`` here keeps the executor vendor-b
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from collections.abc import AsyncIterator
@@ -22,8 +23,10 @@ from app.providers.base import (
     ModelSpec,
     ProviderConfigurationError,
     ProviderError,
+    estimate_request_input_tokens,
     estimate_tokens,
     parse_retry_after_seconds,
+    require_image_support,
 )
 from app.schemas.execution import TokenUsage
 
@@ -46,6 +49,7 @@ class AnthropicProvider(LLMProvider):
                     ModelTrait.CODING,
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=200_000,
@@ -59,7 +63,13 @@ class AnthropicProvider(LLMProvider):
             provider="anthropic",
             model_name="claude-3-5-haiku-latest",
             traits=frozenset(
-                {ModelTrait.FAST, ModelTrait.CHEAP, ModelTrait.CODING, ModelTrait.STRUCTURED_OUTPUT}
+                {
+                    ModelTrait.FAST,
+                    ModelTrait.CHEAP,
+                    ModelTrait.CODING,
+                    ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
+                }
             ),
             context_tokens=200_000,
             max_output_tokens=8_192,
@@ -90,7 +100,7 @@ class AnthropicProvider(LLMProvider):
         return self.models
 
     def estimate_cost(self, request: CompletionRequest) -> float:
-        prompt_tokens = estimate_tokens(request.system_prompt + request.user_prompt)
+        prompt_tokens = estimate_request_input_tokens(request)
         return request.model.cost_for(
             TokenUsage(input_tokens=prompt_tokens, output_tokens=request.max_output_tokens)
         )
@@ -203,18 +213,33 @@ class AnthropicProvider(LLMProvider):
         return ids
 
     def _build_payload(self, request: CompletionRequest, *, stream: bool) -> dict[str, object]:
+        require_image_support(request, provider=self.name)
         user_prompt = request.user_prompt
         if request.response_schema is not None:
             user_prompt = (
                 f"{user_prompt}\n\nRespond with a JSON object matching this schema:\n"
                 f"{json.dumps(request.response_schema)}"
             )
+        user_content: str | list[dict[str, object]] = user_prompt
+        if request.images:
+            user_content = [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image.media_type,
+                        "data": base64.b64encode(image.data).decode("ascii"),
+                    },
+                }
+                for image in request.images
+            ]
+            user_content.append({"type": "text", "text": user_prompt})
         payload: dict[str, object] = {
             "model": request.model.model_name,
             "max_tokens": min(request.max_output_tokens, request.model.max_output_tokens),
             "temperature": request.temperature,
             "system": request.system_prompt,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": [{"role": "user", "content": user_content}],
         }
         if stream:
             payload["stream"] = True
@@ -327,7 +352,7 @@ class AnthropicProvider(LLMProvider):
             )
         if usage.total_tokens == 0:
             usage = TokenUsage(
-                input_tokens=estimate_tokens(request.system_prompt + request.user_prompt),
+                input_tokens=estimate_request_input_tokens(request),
                 output_tokens=estimate_tokens(content),
             )
 

@@ -38,7 +38,13 @@ from app.domain.enums import (
 )
 from app.messaging.store import DecisionService
 from app.schemas.agent import AgentDefinition, RetryPolicy
-from app.schemas.execution import AgentInput, AgentOutput, ExecutionError, UpstreamResult
+from app.schemas.execution import (
+    AgentInput,
+    AgentOutput,
+    ExecutionError,
+    InputAttachment,
+    UpstreamResult,
+)
 from app.schemas.memory import DecisionCreate
 from app.schemas.workflow import FeedbackRule, WorkflowNode, WorkflowPlan
 from app.services import hive as hive_service
@@ -204,6 +210,11 @@ class WorkflowEngine:
         if budget_usd is not None:
             remaining_budget = max(0.0, budget_usd - durable_spend)
 
+        # Reload from durable storage on every execution or resume. Bytes never enter
+        # the workflow graph or event log; only the trusted inspector node receives
+        # them in-memory when it is dispatched.
+        attachments = await self._repository.load_task_attachments(task_id)
+
         while True:
             if await self._repository.cancellation_requested(workflow_id):
                 return await self._finish_cancelled(workflow_id, task_id, state)
@@ -228,7 +239,13 @@ class WorkflowEngine:
                 continue
 
             attempts = await self._execute_batch(
-                allowed, plan, state, task_id, workflow_id, remaining_budget
+                allowed,
+                plan,
+                state,
+                task_id,
+                workflow_id,
+                remaining_budget,
+                attachments,
             )
 
             # Persistence is serialised even though execution was concurrent: one
@@ -394,6 +411,7 @@ class WorkflowEngine:
         task_id: uuid.UUID,
         workflow_id: uuid.UUID,
         remaining_budget: float | None,
+        attachments: tuple[InputAttachment, ...] = (),
     ) -> list[list[AgentOutput]]:
         """Run every runnable node concurrently, up to the fan-out limit.
 
@@ -446,6 +464,9 @@ class WorkflowEngine:
                         agent_id=agent.id,
                         objective=node.objective,
                         parameters=node.parameters,
+                        attachments=(
+                            attachments if node.parameters.get("uses_attachments") is True else ()
+                        ),
                         upstream=self._upstream_for(node_key, plan, state),
                         feedback=state.pending_feedback.pop(node_key, None),
                         context_notes=notes,

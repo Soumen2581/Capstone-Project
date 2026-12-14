@@ -14,11 +14,12 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import Settings
-from app.domain.enums import ErrorKind
-from app.orchestration.team_designer import build_team
-from app.providers.base import CompletionRequest, CompletionResponse
+from app.domain.enums import ErrorKind, ModelTrait
+from app.orchestration.team_designer import TeamDesigner, build_team
+from app.providers.base import CompletionRequest, CompletionResponse, ModelSpec
 from app.providers.fake import FakeProvider
-from app.providers.registry import ProviderRegistry
+from app.providers.registry import NoSuitableModelError, ProviderRegistry
+from app.schemas.execution import InputAttachment
 from app.schemas.team import TeamAgentSpec, TeamSpec
 from app.schemas.workflow import TaskRequest
 from app.services.factory import build_orchestration_service
@@ -220,6 +221,171 @@ def test_build_team_pins_cheapest_model_and_splits_budget() -> None:
         # Equal slice of the $0.40 budget: each agent's own hard ceiling.
         assert agent.limits.max_cost_usd == 0.20
     assert len(plan.nodes) == 2
+
+
+def test_build_team_inspects_image_once_with_a_vision_model() -> None:
+    providers = ProviderRegistry([FakeProvider()])
+    attachment = InputAttachment(
+        id=uuid.uuid4(),
+        filename="street-scene.png",
+        content_type="image/png",
+        kind="image",
+        size_bytes=128,
+    )
+    spec = TeamSpec(
+        domain="classification",
+        reasoning="inspect, classify, then synthesize",
+        agents=(
+            TeamAgentSpec(role="Classifier", objective="Classify the image evidence."),
+            TeamAgentSpec(
+                role="Synthesizer",
+                objective="Write the final answer.",
+                depends_on=("Classifier",),
+                is_synthesizer=True,
+            ),
+        ),
+    )
+
+    agents, plan = build_team(
+        "Classify the uploaded image.",
+        spec,
+        providers=providers,
+        budget_usd=0.60,
+        attachments=(attachment,),
+        max_agents=4,
+    )
+
+    assert [node.key for node in plan.nodes] == [
+        "attachment-inspector",
+        "classifier",
+        "synthesizer",
+    ]
+    inspector = agents[0]
+    assert inspector.model_preference.required_traits == (ModelTrait.VISION,)
+    assert inspector.model_preference.preferred_model == "fake:reasoner"
+    assert plan.node("attachment-inspector").parameters["uses_attachments"] is True
+    assert all(
+        "uses_attachments" not in node.parameters
+        for node in plan.nodes
+        if node.key != "attachment-inspector"
+    )
+    assert {(edge.source, edge.target) for edge in plan.edges} == {
+        ("attachment-inspector", "classifier"),
+        ("classifier", "synthesizer"),
+    }
+    assert all(agent.limits.max_cost_usd == 0.20 for agent in agents)
+
+
+def test_build_team_keeps_attachment_inspector_inside_team_cap() -> None:
+    providers = ProviderRegistry([FakeProvider()])
+    attachment = InputAttachment(
+        id=uuid.uuid4(),
+        filename="metrics.csv",
+        content_type="text/csv",
+        kind="spreadsheet",
+        size_bytes=256,
+    )
+    spec = TeamSpec(
+        domain="analysis",
+        agents=(
+            TeamAgentSpec(role="Profiler", objective="Profile the data."),
+            TeamAgentSpec(role="Statistician", objective="Analyse the metrics."),
+            TeamAgentSpec(role="Reviewer", objective="Review the findings."),
+            TeamAgentSpec(
+                role="Synthesizer",
+                objective="Write the final answer.",
+                is_synthesizer=True,
+            ),
+        ),
+    )
+
+    agents, plan = build_team(
+        "Analyse the uploaded data.",
+        spec,
+        providers=providers,
+        budget_usd=0.80,
+        attachments=(attachment,),
+        max_agents=4,
+    )
+
+    assert len(agents) == len(plan.nodes) == 4
+    assert [node.key for node in plan.nodes] == [
+        "attachment-inspector",
+        "profiler",
+        "statistician",
+        "synthesizer",
+    ]
+    assert agents[0].model_preference.required_traits == ()
+    assert agents[0].model_preference.preferred_model == "fake:cheap"
+    assert {
+        (edge.source, edge.target) for edge in plan.edges if edge.source == "attachment-inspector"
+    } == {
+        ("attachment-inspector", "profiler"),
+        ("attachment-inspector", "statistician"),
+    }
+
+
+def test_build_team_rejects_images_without_a_vision_model() -> None:
+    text_model = ModelSpec(
+        id="text-only",
+        provider="fake",
+        model_name="text-only",
+        traits=frozenset({ModelTrait.STRUCTURED_OUTPUT}),
+        context_tokens=32_000,
+        max_output_tokens=4_096,
+        input_cost_per_million=0.1,
+        output_cost_per_million=0.2,
+    )
+    providers = ProviderRegistry([FakeProvider(models=(text_model,))])
+    attachment = InputAttachment(
+        id=uuid.uuid4(),
+        filename="photo.webp",
+        content_type="image/webp",
+        kind="image",
+        size_bytes=128,
+    )
+    spec = TeamSpec(
+        domain="classification",
+        agents=(
+            TeamAgentSpec(role="Classifier", objective="Classify the image."),
+            TeamAgentSpec(role="Synthesizer", objective="Write the answer.", is_synthesizer=True),
+        ),
+    )
+
+    with pytest.raises(NoSuitableModelError, match="vision-capable model"):
+        build_team(
+            "Classify the image.",
+            spec,
+            providers=providers,
+            budget_usd=0.40,
+            attachments=(attachment,),
+            max_agents=4,
+        )
+
+
+async def test_team_designer_receives_attachment_metadata_but_not_file_content(
+    fake_provider: FakeProvider,
+) -> None:
+    fake_provider.queue_json(_DESIGN)
+    attachment = InputAttachment(
+        id=uuid.uuid4(),
+        filename="orders.xlsx",
+        content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        kind="spreadsheet",
+        size_bytes=512,
+        extracted_text="SECRET_CELL_VALUE",
+    )
+
+    await TeamDesigner(ProviderRegistry([fake_provider])).design(
+        "Analyse the order data.",
+        max_agents=3,
+        attachments=(attachment,),
+    )
+
+    prompt = fake_provider.requests[-1].user_prompt
+    assert "orders.xlsx" in prompt
+    assert '"kind": "spreadsheet"' in prompt
+    assert "SECRET_CELL_VALUE" not in prompt
 
 
 def test_build_team_keeps_duplicate_and_truncated_role_ids_unique() -> None:

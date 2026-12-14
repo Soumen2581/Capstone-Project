@@ -18,6 +18,7 @@ from app.agents.seed import seed_agents
 from app.api.middleware import RequestContextMiddleware
 from app.api.routes import (
     agents,
+    attachments,
     auth,
     capabilities,
     files,
@@ -160,6 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     v1 = APIRouter(prefix=settings.api_v1_prefix)
     v1.include_router(agents.router)
+    v1.include_router(attachments.router)
     v1.include_router(capabilities.router)
     v1.include_router(providers.router)
     v1.include_router(runs.router)

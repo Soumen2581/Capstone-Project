@@ -17,17 +17,48 @@ from app.core.config import Settings
 from app.core.logging import get_logger
 from app.domain.enums import DecisionKind, TaskStatus, WorkflowStatus
 from app.messaging.store import DecisionService
-from app.orchestration.team_designer import TeamDesigner, build_team
-from app.providers.registry import ProviderRegistry
+from app.orchestration.team_designer import (
+    TeamDesigner,
+    build_team,
+    select_attachment_inspector_model,
+)
+from app.providers.registry import NoSuitableModelError, ProviderRegistry
+from app.schemas.attachments import TaskAttachmentPayload
+from app.schemas.execution import InputAttachment
 from app.schemas.memory import DecisionCreate
 from app.schemas.team import TeamSpec
 from app.schemas.workflow import TaskRequest, WorkflowPlan
+from app.services.attachments import load_task_attachments
 from app.services.factory import build_generative_engine
-from app.services.orchestration_service import OrchestrationResult, require_clear_brief
+from app.services.orchestration_service import (
+    OrchestrationResult,
+    UnservableRequestError,
+    require_clear_brief,
+)
 from app.services.workflow_repository import WorkflowRepository
 from app.workflows.engine import WorkflowRun
 
 logger = get_logger(__name__)
+
+
+def _attachment_metadata(
+    payloads: tuple[TaskAttachmentPayload, ...],
+) -> tuple[InputAttachment, ...]:
+    """Map storage payloads to the metadata-only contract used for team design.
+
+    Spreadsheet extracts and image bytes are deliberately omitted here. The workflow
+    engine reloads them only for the fixed attachment-inspector node.
+    """
+    return tuple(
+        InputAttachment(
+            id=payload.id,
+            filename=payload.filename,
+            content_type=payload.content_type,
+            kind="image" if payload.attachment_type == "image" else "spreadsheet",
+            size_bytes=payload.size_bytes,
+        )
+        for payload in payloads
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,6 +93,14 @@ class GenerativeOrchestrator:
         require_clear_brief(request)
         budget = request.max_cost_usd or self._settings.generative_default_budget_usd
         task = await self._repository.create_task(request, owner_id=owner_id)
+        attachments = _attachment_metadata(
+            await load_task_attachments(self._session, task.id, full=False)
+        )
+        if attachments:
+            try:
+                select_attachment_inspector_model(self._providers, attachments)
+            except NoSuitableModelError as exc:
+                raise UnservableRequestError(str(exc)) from exc
         await self._repository.set_task_status(task.id, TaskStatus.PLANNING)
         workflow = await self._repository.create_generative_shell(
             task.id,
@@ -107,13 +146,21 @@ class GenerativeOrchestrator:
         """Design, persist, and execute a previously committed workflow shell."""
         if await self._repository.cancellation_requested(pending.workflow_id):
             return await self._finish_cancelled(pending)
+        attachments = _attachment_metadata(
+            await load_task_attachments(self._session, pending.task_id, full=False)
+        )
         # The read above opened a transaction. Release its connection before waiting on
         # the external team-designer provider so a live run does not monopolise the
         # small managed-Postgres pool.
         await self._repository.commit()
 
+        design_slots = self._settings.generative_max_agents
+        if attachments:
+            design_slots = max(2, design_slots - 1)
         spec = await self._designer.design(
-            pending.request, max_agents=self._settings.generative_max_agents
+            pending.request,
+            max_agents=design_slots,
+            attachments=attachments,
         )
         if await self._repository.cancellation_requested(pending.workflow_id):
             return await self._finish_cancelled(pending)
@@ -124,6 +171,8 @@ class GenerativeOrchestrator:
             providers=self._providers,
             budget_usd=pending.budget_usd,
             namespace=pending.workflow_id.hex[:8],
+            attachments=attachments,
+            max_agents=self._settings.generative_max_agents,
         )
         await self._repository.attach_generated_team(pending.workflow_id, plan, tuple(agents))
         await self._record_design_decision(pending.workflow_id, spec, plan)
