@@ -9,7 +9,8 @@ Submit one brief. Agent Mesh selects the right specialists, builds a workflow, r
 **Wiki:** https://github.com/Sutej12/agent-mesh/wiki
 
 **Pending uploads:** [`MISSING_SUBMISSION_FILES.md`](MISSING_SUBMISSION_FILES.md)  
-**Audit checklist (Sprint 0–2):** [`docs/AUDIT_CHECKLIST_SPRINT0-2.md`](docs/AUDIT_CHECKLIST_SPRINT0-2.md)
+**Audit checklist (Sprint 0–2):** [`docs/AUDIT_CHECKLIST_SPRINT0-2.md`](docs/AUDIT_CHECKLIST_SPRINT0-2.md)  
+**Optional MCP / harness upgrade:** [`docs/upgrade/README.md`](docs/upgrade/README.md)
 
 ## Deploy to Render (one click)
 

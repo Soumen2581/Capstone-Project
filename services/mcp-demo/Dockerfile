@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+
+WORKDIR /app
+RUN pip install --no-cache-dir "fastapi==0.141.1" "uvicorn[standard]==0.53.0"
+COPY server.py ./
+ENV MCP_DEMO_DOCS_ROOT=/docs
+EXPOSE 8100
+CMD ["uvicorn", "server:app", "--host", "0.0.0.0", "--port", "8100"]

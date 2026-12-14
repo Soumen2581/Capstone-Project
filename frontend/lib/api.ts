@@ -16,7 +16,13 @@ import type {
   ProviderStatus,
   RoutingPolicy,
   RoutingStrategy,
+  HarnessSnapshotView,
+  LangsmithStatusView,
+  McpServerCreate,
+  McpServerView,
+  McpToolView,
   NetworkEvent,
+  TraceSpanView,
   WorkflowStreamEvent,
   WorkflowView,
 } from "./types";
@@ -707,6 +713,54 @@ export async function listDecisions(params?: {
 
 export async function getMetrics(): Promise<MetricsSummary> {
   return request<MetricsSummary>("/api/v1/metrics");
+}
+
+export async function listMcpServers(): Promise<McpServerView[]> {
+  return request<McpServerView[]>("/api/v1/mcp/servers");
+}
+
+export async function createMcpServer(body: McpServerCreate): Promise<McpServerView> {
+  return request<McpServerView>("/api/v1/mcp/servers", {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function connectMcpServer(serverId: string): Promise<McpServerView> {
+  return request<McpServerView>(
+    `/api/v1/mcp/servers/${encodeURIComponent(serverId)}/connect`,
+    { method: "POST" },
+  );
+}
+
+export async function listMcpTools(serverId?: string): Promise<McpToolView[]> {
+  const query = serverId ? `?server_id=${encodeURIComponent(serverId)}` : "";
+  return request<McpToolView[]>(`/api/v1/mcp/tools${query}`);
+}
+
+export async function listHarnessExecutions(params?: {
+  task_id?: string;
+  node_key?: string;
+  agent_id?: string;
+  limit?: number;
+}): Promise<HarnessSnapshotView[]> {
+  const query = new URLSearchParams();
+  if (params?.task_id) query.set("task_id", params.task_id);
+  if (params?.node_key) query.set("node_key", params.node_key);
+  if (params?.agent_id) query.set("agent_id", params.agent_id);
+  if (params?.limit != null) query.set("limit", String(params.limit));
+  const suffix = query.toString() ? `?${query.toString()}` : "";
+  return request<HarnessSnapshotView[]>(`/api/v1/harness/executions${suffix}`);
+}
+
+export async function getLangsmithStatus(): Promise<LangsmithStatusView> {
+  return request<LangsmithStatusView>("/api/v1/observability/langsmith");
+}
+
+export async function listLangsmithSpans(limit = 20): Promise<TraceSpanView[]> {
+  return request<TraceSpanView[]>(
+    `/api/v1/observability/langsmith/spans?limit=${encodeURIComponent(String(limit))}`,
+  );
 }
 
 export { API_BASE };

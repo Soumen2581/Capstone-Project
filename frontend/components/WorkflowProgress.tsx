@@ -1,9 +1,15 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo } from "react";
 
 import { CostSummary } from "@/components/CostSummary";
 import { rankNodes } from "@/lib/graph";
+
+const HarnessNodeInspector = dynamic(
+  () => import("@/components/HarnessNodeInspector").then((mod) => mod.HarnessNodeInspector),
+  { ssr: false, loading: () => null },
+);
 import type {
   NodeView,
   WorkflowStatus,
@@ -273,6 +279,11 @@ export function WorkflowProgress({
                     <pre className="details-block" style={{ marginTop: 8 }}>
                       {JSON.stringify(node.executions.at(-1), null, 2)}
                     </pre>
+                  )}
+                  {showAdvanced && (
+                    <div style={{ marginTop: 8 }}>
+                      <HarnessNodeInspector taskId={workflow.task_id} nodeKey={node.key} />
+                    </div>
                   )}
                 </div>
               </div>

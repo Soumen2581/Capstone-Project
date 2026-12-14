@@ -162,7 +162,27 @@ class Settings(BaseSettings):
     # returns this path to clients.
     artifact_dir: str = "data/artifacts"
 
-    @field_validator("cors_allow_origins", "allowed_hosts", mode="before")
+    # ---- MCP / harness / LangChain / LangSmith (upgrade flags; all optional) ----
+    # When false, MCP routes and client manager stay inert so Demo Mode / CI need no
+    # MCP servers. See docs/upgrade/MCP_HARNESS_AUDIT.md.
+    mcp_enabled: bool = False
+    # Absolute or repo-relative allowlist of stdio command basenames (comma-separated).
+    # Empty means stdio transports are refused until an allowlist is configured.
+    mcp_stdio_allowlist: Annotated[list[str], NoDecode] = Field(default_factory=list)
+    # Default timeout for a single MCP tool call (seconds).
+    mcp_tool_timeout_seconds: float = Field(default=30.0, gt=0, le=600)
+    # Wrap AgentExecutor with harness context assembly / tool ACL bookkeeping.
+    harness_enabled: bool = True
+    # Optional LangChain execution path for a single agent attempt. The DAG engine
+    # remains the only workflow scheduler. Beta LangChain MCP APIs stay behind this flag.
+    langchain_executor_enabled: bool = False
+    # LangSmith observability. Tracing is a no-op unless enabled AND a key is present.
+    langsmith_tracing: bool = False
+    langsmith_api_key: SecretStr | None = None
+    langsmith_project: str = "agent-office-local"
+    langsmith_endpoint: str = "https://api.smith.langchain.com"
+
+    @field_validator("cors_allow_origins", "allowed_hosts", "mcp_stdio_allowlist", mode="before")
     @classmethod
     def _split_csv_list(cls, value: object) -> object:
         """Accept a comma-separated string so `.env` files stay readable."""
