@@ -249,7 +249,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 ### Sprint 3
 
 #### Sprint 3 Presentation Video
-- Watch: *(add YouTube URL when published)*
+- [Watch Sprint 3 Presentation Video](https://www.youtube.com/watch?v=vO3v7fNLRxo)
 - [Download Sprint 3 Presentation Video](../sprints/AgentMesh_Sprint3_Presentation.mp4?raw=1)
 3a. [View Sprint 3 Presentation Slides as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf)
 3b. [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx)
