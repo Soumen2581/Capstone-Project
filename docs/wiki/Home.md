@@ -292,7 +292,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 1. [Watch Sprint 2 Planning Video](https://www.youtube.com/watch?v=xgsjFYFc9og) | [Download mp4 File](https://github.com/Sutej12/agent-mesh/releases/download/sprint-2/AgentMesh_Sprint2_Planning.mp4)
 
 ### Sprint 3
-1. Watch: *(add YouTube URL when published)* | [Download mp4](https://github.com/Sutej12/agent-mesh/releases/download/sprint-3/AgentMesh_Sprint3_Planning.mp4)
+1. [Watch Sprint 3 Planning Video](https://www.youtube.com/watch?v=fv-39CC3rrE)
 
 ## Retrospectives
 
@@ -306,7 +306,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 1. [Watch Sprint 2 Retrospective Video](https://www.youtube.com/watch?v=twiKLbI92vU) | [Download mp4 File](https://github.com/Sutej12/agent-mesh/releases/download/sprint-2/AgentMesh_Sprint2_Retrospective.mp4)
 
 ### Sprint 3
-1. Watch: *(add YouTube URL when published)* | [Download mp4](https://github.com/Sutej12/agent-mesh/releases/download/sprint-3/AgentMesh_Sprint3_Retrospective.mp4)
+1. [Watch Sprint 3 Retrospective Video](https://www.youtube.com/watch?v=zk4H4GMhN2Q)
 
 ## Team Working Agreement
 [Team Working Agreement as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/Teamwork_Agreement_Team2_Phoenix.pdf) | [Team Working Agreement (markdown)](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/team-working-agreement.md)
