@@ -39,14 +39,6 @@ Improved **consistency**, **scalability**, and reduced **wasted spend** through 
 <table>
   <tr>
     <td align="center" colspan="3">
-      <img src="https://github.com/Sutej12/agent-mesh/raw/main/docs/wiki/team/henry-wong.jpg" width="200" height="250" alt="Henry Wong" /><br/>
-      <b>Henry Wong</b><br/>
-      (<a href="mailto:hwong@pace.edu">hwong@pace.edu</a>)<br/>
-      AI/ML Advisor
-    </td>
-  </tr>
-  <tr>
-    <td align="center" colspan="3">
       <img src="https://github.com/Sutej12/agent-mesh/raw/main/docs/wiki/team/dhwani-dobariya.jpg" width="200" height="250" alt="Dhwani Dobariya" /><br/>
       <b>Dhwani Dobariya</b><br/>
       (<a href="https://github.com/DhwaniDobariya">DhwaniDobariya</a>)<br/>
