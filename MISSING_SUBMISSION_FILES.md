@@ -9,8 +9,8 @@ Links below are the **canonical paths** where each artifact should land. Upload 
 |----------|--------|----------------------------|
 | CS 691 technical paper (PDF) | **PENDING — owner will supply** | https://github.com/Sutej12/agent-mesh/blob/main/docs/paper/CS691_Technical_Paper.pdf |
 | Sprint 3 presentation video | PENDING | https://github.com/Sutej12/agent-mesh/releases/download/sprint-3/AgentMesh_Sprint3_Presentation.mp4 |
-| Sprint 3 presentation slides (PDF) | PENDING | https://github.com/Sutej12/agent-mesh/blob/main/docs/sprints/AgentMesh_Sprint3_Presentation.pdf |
-| Sprint 3 presentation slides (PPTX) | PENDING | https://github.com/Sutej12/agent-mesh/blob/main/docs/sprints/AgentMesh_Sprint3_Presentation.pptx |
+| Sprint 3 presentation slides (PDF) | Submitted | https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf |
+| Sprint 3 presentation slides (PPTX) | Submitted | https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx |
 | Sprint 3 live demo video | PENDING | https://github.com/Sutej12/agent-mesh/raw/main/docs/sprints/AgentMesh_Sprint3_Demo.mp4 |
 | Sprint 3 planning video | Submitted | https://www.youtube.com/watch?v=fv-39CC3rrE |
 | Sprint 3 retrospective video | Submitted | https://www.youtube.com/watch?v=zk4H4GMhN2Q |
@@ -27,6 +27,8 @@ Links below are the **canonical paths** where each artifact should land. Upload 
 | Artifact | Link |
 |----------|------|
 | Sprint 0–2 presentations / demos | [`docs/sprints/`](docs/sprints/) + [releases](https://github.com/Sutej12/agent-mesh/releases) |
+| Sprint 3 presentation slides (PDF) | [View Sprint 3 Presentation Slides as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf) |
+| Sprint 3 presentation slides (PPTX) | [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx) |
 | Sprint 3 planning video | [Watch Sprint 3 Planning Video](https://www.youtube.com/watch?v=fv-39CC3rrE) |
 | Sprint 3 retrospective video | [Watch Sprint 3 Retrospective Video](https://www.youtube.com/watch?v=zk4H4GMhN2Q) |
 | Sprint 1–2 user stories & test cases | [`docs/agile/`](docs/agile/) |

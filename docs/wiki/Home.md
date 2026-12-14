@@ -260,8 +260,8 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 #### Sprint 3 Presentation Video
 - Watch: *(add YouTube URL when published)*
 - [Download Sprint 3 Presentation Video](https://github.com/Sutej12/agent-mesh/releases/download/sprint-3/AgentMesh_Sprint3_Presentation.mp4)
-3a. [View Sprint 3 Presentation Slides as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/sprints/AgentMesh_Sprint3_Presentation.pdf)
-3b. [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Sutej12/agent-mesh/blob/main/docs/sprints/AgentMesh_Sprint3_Presentation.pptx)
+3a. [View Sprint 3 Presentation Slides as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf)
+3b. [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx)
 #### Live Demo
 3d. [Watch Sprint 3 Demo](#) | [Download Sprint 3 Demo (mp4)](https://github.com/Sutej12/agent-mesh/raw/main/docs/sprints/AgentMesh_Sprint3_Demo.mp4)
 3e. [Front-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/frontend) | [Back-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/backend)
