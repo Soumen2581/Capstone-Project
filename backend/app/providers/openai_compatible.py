@@ -11,6 +11,7 @@ Vendor HTTP details, status codes, and response parsing stop here. Callers see
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from collections.abc import AsyncIterator
@@ -26,7 +27,10 @@ from app.providers.base import (
     ModelSpec,
     ProviderConfigurationError,
     ProviderError,
+    estimate_request_input_tokens,
     estimate_tokens,
+    parse_retry_after_seconds,
+    require_image_support,
 )
 from app.schemas.execution import TokenUsage
 
@@ -67,7 +71,7 @@ class OpenAICompatibleProvider(LLMProvider):
         return self.models
 
     def estimate_cost(self, request: CompletionRequest) -> float:
-        prompt_tokens = estimate_tokens(request.system_prompt + request.user_prompt)
+        prompt_tokens = estimate_request_input_tokens(request)
         # Assume maximum output: this estimate guards a spend limit, so the error must
         # be on the expensive side.
         return request.model.cost_for(
@@ -184,11 +188,28 @@ class OpenAICompatibleProvider(LLMProvider):
         return ids
 
     def _build_payload(self, request: CompletionRequest, *, stream: bool) -> dict[str, object]:
+        require_image_support(request, provider=self.name)
+        user_content: str | list[dict[str, object]] = request.user_prompt
+        if request.images:
+            user_content = [{"type": "text", "text": request.user_prompt}]
+            user_content.extend(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": (
+                            f"data:{image.media_type};base64,"
+                            f"{base64.b64encode(image.data).decode('ascii')}"
+                        ),
+                        "detail": "auto",
+                    },
+                }
+                for image in request.images
+            )
         payload: dict[str, object] = {
             "model": request.model.model_name,
             "messages": [
                 {"role": "system", "content": request.system_prompt},
-                {"role": "user", "content": request.user_prompt},
+                {"role": "user", "content": user_content},
             ],
             "max_tokens": min(request.max_output_tokens, request.model.max_output_tokens),
             "temperature": request.temperature,
@@ -207,6 +228,7 @@ class OpenAICompatibleProvider(LLMProvider):
         """Translate an HTTP failure into the shared taxonomy."""
         status = response.status_code
         detail = self._error_detail(response)
+        retry_after_seconds = parse_retry_after_seconds(response.headers.get("Retry-After"))
 
         match status:
             case 401 | 403:
@@ -237,20 +259,42 @@ class OpenAICompatibleProvider(LLMProvider):
             case _:
                 kind = ErrorKind.UNKNOWN
 
+        # Some gateways (notably Gemini's OpenAI-compatible endpoint) return bare
+        # failures with no JSON body. The raw status is technically accurate but leaves
+        # the operator wondering whether their key or setup is broken. Keep the status
+        # for routing while making the persisted/UI-facing message actionable.
+        if status == 429 and detail.upper().startswith("HTTP 429"):
+            detail = "rate limit or quota reached (HTTP 429). " + (
+                f"Retry after {retry_after_seconds:g} seconds."
+                if retry_after_seconds is not None
+                else "Wait before retrying; if this persists, check provider usage, "
+                "rate limits, and billing."
+            )
+        elif status == 503 and detail.upper().startswith("HTTP 503"):
+            detail = "service is temporarily overloaded or unavailable (HTTP 503). Retry shortly."
+
         logger.warning(
             "provider_request_failed",
             provider=self.name,
             status_code=status,
             error_kind=kind.value,
+            retry_after_seconds=retry_after_seconds,
         )
-        return ProviderError(kind, f"{self.name}: {detail}", provider=self.name, status_code=status)
+        return ProviderError(
+            kind,
+            f"{self.name}: {detail}",
+            provider=self.name,
+            status_code=status,
+            retry_after_seconds=retry_after_seconds,
+        )
 
     @staticmethod
     def _error_detail(response: httpx.Response) -> str:
         try:
             body = response.json()
         except ValueError:
-            return response.text[:200] or f"HTTP {response.status_code}"
+            text = response.text[:200].strip()
+            return text or f"HTTP {response.status_code}"
         if isinstance(body, dict):
             error = body.get("error")
             if isinstance(error, dict) and isinstance(error.get("message"), str):
@@ -291,7 +335,7 @@ class OpenAICompatibleProvider(LLMProvider):
             # Some compatible gateways omit usage; estimate so cost tracking never
             # silently reports zero spend.
             usage = TokenUsage(
-                input_tokens=estimate_tokens(request.system_prompt + request.user_prompt),
+                input_tokens=estimate_request_input_tokens(request),
                 output_tokens=estimate_tokens(content),
             )
 
@@ -338,6 +382,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
                     ModelTrait.CODING,
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=128_000,
@@ -356,6 +401,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
                     ModelTrait.CHEAP,
                     ModelTrait.CODING,
                     ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=128_000,
@@ -477,6 +523,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
                     ModelTrait.CODING,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=1_000_000,
@@ -498,6 +545,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
                     ModelTrait.CODING,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=1_000_000,

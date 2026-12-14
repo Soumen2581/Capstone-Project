@@ -1,8 +1,9 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 import { DM_Sans, Instrument_Sans } from "next/font/google";
 
 import { ThemeProvider } from "@/components/ThemeProvider";
+import { WebVitals } from "@/components/WebVitals";
 import { BRAND_MARK_SRC, BRAND_NAME, BRAND_TAGLINE, BRAND_WORDMARK_SRC } from "@/lib/brand";
 import { THEME_BOOT_SCRIPT } from "@/lib/theme";
 
@@ -21,6 +22,7 @@ const dmSans = DM_Sans({
 });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
   title: {
     default: `${BRAND_NAME} — ${BRAND_TAGLINE}`,
     template: `%s · ${BRAND_NAME}`,
@@ -44,13 +46,25 @@ export const metadata: Metadata = {
   },
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
+
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${instrument.variable} ${dmSans.variable}`} suppressHydrationWarning>
+    <html
+      lang="en"
+      className={`${instrument.variable} ${dmSans.variable}`}
+      data-scroll-behavior="smooth"
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
       </head>
       <body>
+        <WebVitals />
         <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>

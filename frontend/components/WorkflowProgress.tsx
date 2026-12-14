@@ -2,8 +2,14 @@
 
 import { useMemo } from "react";
 
+import { CostSummary } from "@/components/CostSummary";
 import { rankNodes } from "@/lib/graph";
-import type { NodeView, WorkflowStatus, WorkflowView } from "@/lib/types";
+import type {
+  NodeView,
+  WorkflowStatus,
+  WorkflowStreamState,
+  WorkflowView,
+} from "@/lib/types";
 import { TERMINAL_STATUSES } from "@/lib/types";
 
 function statusClass(status: string): string {
@@ -44,6 +50,8 @@ function StatusPill({
 export function WorkflowProgress({
   workflow,
   busy,
+  streamState = "idle",
+  streamError = null,
   compact,
   onControl,
   showAdvanced,
@@ -51,6 +59,8 @@ export function WorkflowProgress({
 }: {
   workflow: WorkflowView;
   busy: boolean;
+  streamState?: WorkflowStreamState;
+  streamError?: string | null;
   compact?: boolean;
   onControl: (action: "approve" | "reject" | "retry" | "skip" | "cancel", nodeKey?: string) => void;
   showAdvanced?: boolean;
@@ -75,12 +85,24 @@ export function WorkflowProgress({
       : typeof workflow.final_result.summary === "string"
         ? workflow.final_result.summary
         : null;
+  const streamLabel =
+    streamState === "connecting"
+      ? "Connecting live updates…"
+      : streamState === "reconnecting"
+        ? "Reconnecting live updates…"
+        : streamState === "polling"
+          ? "Refreshing safely while the live stream reconnects."
+          : streamState === "error"
+            ? "Live updates unavailable. Refresh this run to check its status."
+            : streamState === "live"
+              ? "Live updates connected"
+              : null;
 
   return (
     <section className="panel">
       <div className="panel-head">
         <h2 className="panel-title" style={{ margin: 0 }}>
-          {compact ? "Current work" : "Workflow"}
+          {compact ? "Current run" : "Run details"}
         </h2>
         <div className="form-row">
           <StatusPill status={workflow.status} testId="workflow-status" />
@@ -99,6 +121,17 @@ export function WorkflowProgress({
 
       <p className="request">{workflow.request}</p>
 
+      {live && streamLabel && (
+        <p
+          className={`live-connection-state${streamState === "live" ? " is-live" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {streamLabel}
+          {streamState === "error" && streamError ? ` ${streamError}` : ""}
+        </p>
+      )}
+
       {!compact && (
         <p className="meta">
           {workflow.nodes.length} steps
@@ -115,11 +148,26 @@ export function WorkflowProgress({
 
       {workflow.error && <p className="banner-err">{workflow.error}</p>}
 
-      <div
-        className={compact ? "workflow-steps" : "workflow-dag"}
-        data-testid="workflow-dag"
-        aria-label="Workflow DAG"
-      >
+      {workflow.nodes.length === 0 && live ? (
+        <div className="workflow-designing" role="status" aria-live="polite">
+          <span className="status-dot info" aria-hidden />
+          <div>
+            <strong>
+              {workflow.cancel_requested ? "Stopping team design" : "Designing specialist team"}
+            </strong>
+            <p className="step-meta">
+              {workflow.cancel_requested
+                ? "The run will stop after any provider call already in progress returns."
+                : "Real roles and dependencies will appear here as soon as they are persisted."}
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div
+          className={compact ? "workflow-steps" : "workflow-dag"}
+          data-testid="workflow-dag"
+          aria-label="Workflow DAG"
+        >
         {(compact ? [ordered] : ranks).map((column, columnIndex) => (
           <div className={compact ? undefined : "workflow-dag-column"} key={`rank-${columnIndex}`}>
             {!compact && column.length > 1 && (
@@ -142,10 +190,30 @@ export function WorkflowProgress({
                     <div className="step-meta" data-testid={`node-reason-${node.key}`}>
                       {node.satisfies.length > 0
                         ? `Selected for: ${node.satisfies.join(", ")}`
-                        : "Selected by the operator"}
+                        : workflow.selection.generated === true
+                          ? "Selected for bespoke team"
+                          : "Selected by the operator"}
                       {node.skip_reason ? ` · Skipped: ${node.skip_reason}` : ""}
                       {node.attempts > 1 ? ` · Attempts ${node.attempts}` : ""}
                       {node.id ? ` · Instance ${node.id.slice(0, 8)}` : ""}
+                    </div>
+                  )}
+                  {!compact && node.executions.at(-1) && (
+                    <div className="step-meta" data-testid={`node-routing-${node.key}`}>
+                      {(() => {
+                        const exec = node.executions.at(-1)!;
+                        const modelLabel = [exec.provider, exec.model].filter(Boolean).join(" / ");
+                        const bits = [
+                          modelLabel || null,
+                          exec.routing_reason,
+                          exec.fallback_from_provider
+                            ? `fallback from ${exec.fallback_from_model ?? exec.fallback_from_provider}`
+                            : null,
+                          exec.cost_usd > 0 ? `$${exec.cost_usd.toFixed(4)}` : null,
+                          exec.latency_ms > 0 ? `${Math.round(exec.latency_ms)} ms` : null,
+                        ].filter(Boolean);
+                        return bits.join(" · ");
+                      })()}
                     </div>
                   )}
                   {!compact && workflow.edges.some((edge) => edge.target === node.key) && (
@@ -211,7 +279,8 @@ export function WorkflowProgress({
             ))}
           </div>
         ))}
-      </div>
+        </div>
+      )}
 
       {!compact && skipped.length > 0 && (
         <details className="selection-reasons" data-testid="skipped-agents" open>
@@ -226,8 +295,10 @@ export function WorkflowProgress({
         </details>
       )}
 
+      {!compact && <CostSummary workflow={workflow} />}
+
       {workflow.final_result && Object.keys(workflow.final_result).length > 0 && (
-        <div style={{ marginTop: 16 }} data-testid="workflow-result">
+        <div style={{ marginTop: 16 }} data-testid="workflow-result" className="workflow-result-fade">
           <h3 className="panel-title">Result</h3>
           {answer ? (
             <pre className="answer" data-testid="workflow-answer">
@@ -236,6 +307,25 @@ export function WorkflowProgress({
           ) : (
             <pre className="answer">{JSON.stringify(workflow.final_result, null, 2)}</pre>
           )}
+          {Array.isArray(workflow.final_result.contributors) &&
+            workflow.final_result.contributors.length > 0 && (
+              <details className="selection-reasons" open data-testid="result-contributors">
+                <summary className="muted">
+                  Agent contributions ({workflow.final_result.contributors.length})
+                </summary>
+                <ul>
+                  {(workflow.final_result.contributors as Array<Record<string, unknown>>).map(
+                    (item, index) => (
+                      <li key={`${String(item.node_key ?? index)}`} className="step-meta">
+                        <strong>{String(item.agent_id ?? "agent")}</strong>
+                        {item.summary ? `: ${String(item.summary)}` : ""}
+                        {item.node_key ? ` · step ${String(item.node_key)}` : ""}
+                      </li>
+                    ),
+                  )}
+                </ul>
+              </details>
+            )}
         </div>
       )}
 

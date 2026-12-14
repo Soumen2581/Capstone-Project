@@ -12,7 +12,19 @@ FROM node:24-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-ENV NEXT_TELEMETRY_DISABLED=1
+# NEXT_PUBLIC_* values are inlined into the client bundle at build time, so the browser's
+# API base URL must be known here. Render passes service env vars as Docker build args.
+ARG NEXT_PUBLIC_API_BASE_URL
+ARG NEXT_PUBLIC_SITE_URL
+ARG NEXT_PUBLIC_SUPABASE_URL
+ARG NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+ARG NEXT_PUBLIC_GOOGLE_CLIENT_ID
+ENV NEXT_PUBLIC_API_BASE_URL=$NEXT_PUBLIC_API_BASE_URL \
+    NEXT_PUBLIC_SITE_URL=$NEXT_PUBLIC_SITE_URL \
+    NEXT_PUBLIC_SUPABASE_URL=$NEXT_PUBLIC_SUPABASE_URL \
+    NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=$NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY \
+    NEXT_PUBLIC_GOOGLE_CLIENT_ID=$NEXT_PUBLIC_GOOGLE_CLIENT_ID \
+    NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # ---- Stage 3: runtime ----
@@ -33,4 +45,7 @@ USER nextjs
 
 EXPOSE 3000
 
-CMD ["node", "server.js"]
+# Bind all interfaces: the Next.js standalone server reads HOSTNAME, which Docker sets to
+# the container id by default, so the host platform (e.g. Render) can't reach it -> 502.
+# PORT is honoured from the environment (the platform assigns it).
+CMD ["sh", "-c", "HOSTNAME=0.0.0.0 node server.js"]

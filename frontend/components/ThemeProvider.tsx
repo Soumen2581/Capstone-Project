@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 
 import {
   applyTheme,
@@ -21,7 +28,7 @@ const ThemeContext = createContext<ThemeContextValue | null>(null);
 const THEME_CHANGE = "agent-mesh-theme-change";
 
 function serverPreference(): ThemePreference {
-  return "light";
+  return "dark";
 }
 
 function subscribe(onChange: () => void) {
@@ -38,8 +45,16 @@ function subscribe(onChange: () => void) {
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const preference = useSyncExternalStore(subscribe, getStoredThemePreference, serverPreference);
+  const firstCommit = useRef(true);
 
   useEffect(() => {
+    // The inline boot script has already applied the stored theme before paint.
+    // During hydration useSyncExternalStore briefly exposes the dark server
+    // snapshot; writing it here would overwrite a stored light preference.
+    if (firstCommit.current) {
+      firstCommit.current = false;
+      return;
+    }
     applyTheme(preference);
   }, [preference]);
 
@@ -59,8 +74,8 @@ export function useTheme(): ThemeContextValue {
   const ctx = useContext(ThemeContext);
   if (!ctx) {
     return {
-      preference: "light",
-      resolved: "light",
+      preference: "dark",
+      resolved: "dark",
       setPreference: () => undefined,
     };
   }
@@ -70,5 +85,5 @@ export function useTheme(): ThemeContextValue {
 /** Resolve without requiring a mounted preference (for one-off reads). */
 export function useResolvedTheme(): ResolvedTheme {
   const { resolved } = useTheme();
-  return resolved || resolveTheme("light");
+  return resolved || resolveTheme("dark");
 }

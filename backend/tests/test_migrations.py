@@ -38,13 +38,14 @@ EXPECTED_TABLES = {
 }
 
 
-def alembic_config(database_url: str) -> Config:
+def alembic_config(settings: Settings) -> Config:
     backend_root = Path(__file__).resolve().parent.parent
     config = Config(str(backend_root / "alembic.ini"))
     config.set_main_option("script_location", str(backend_root / "migrations"))
     # env.py reads settings, so the URL is injected through the environment that the
     # migration process itself will read.
-    config.set_main_option("sqlalchemy.url", database_url)
+    config.set_main_option("sqlalchemy.url", settings.database_url)
+    config.attributes["settings"] = settings
     return config
 
 
@@ -64,6 +65,12 @@ async def table_names(engine: AsyncEngine) -> set[str]:
         return set(await connection.run_sync(lambda sync: inspect(sync).get_table_names()))
 
 
+async def column_details(engine: AsyncEngine, table_name: str) -> dict[str, dict[str, object]]:
+    async with engine.connect() as connection:
+        columns = await connection.run_sync(lambda sync: inspect(sync).get_columns(table_name))
+    return {str(column["name"]): dict(column) for column in columns}
+
+
 async def run_alembic(settings: Settings, *, revision: str) -> None:
     """Run alembic against the test database in a worker thread.
 
@@ -71,7 +78,7 @@ async def run_alembic(settings: Settings, *, revision: str) -> None:
     one. The database URL is passed on the config, which env.py honours ahead of
     settings — that is what keeps this test off the development database.
     """
-    config = alembic_config(settings.database_url)
+    config = alembic_config(settings)
 
     def _migrate() -> None:
         if revision == "base":
@@ -92,6 +99,22 @@ async def test_migrations_build_the_expected_schema(settings: Settings) -> None:
         tables = await table_names(engine)
         assert tables >= EXPECTED_TABLES
         assert "alembic_version" in tables
+
+        workflow_node_columns = await column_details(engine, "workflow_nodes")
+        assert "agent_snapshot" in workflow_node_columns
+        assert workflow_node_columns["agent_snapshot"]["nullable"] is True
+
+        workflow_columns = await column_details(engine, "workflows")
+        assert "effective_budget_usd" in workflow_columns
+        assert workflow_columns["effective_budget_usd"]["nullable"] is True
+
+        event_columns = await column_details(engine, "network_events")
+        assert "sequence" in event_columns
+        assert event_columns["sequence"]["nullable"] is False
+
+        execution_columns = await column_details(engine, "executions")
+        assert "model_calls" in execution_columns
+        assert execution_columns["model_calls"]["nullable"] is False
     finally:
         await engine.dispose()
 

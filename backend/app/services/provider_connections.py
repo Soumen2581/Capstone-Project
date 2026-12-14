@@ -55,11 +55,17 @@ def _fernet_key(settings: Settings) -> bytes:
 
 
 async def load_connection_secrets(session: AsyncSession, settings: Settings) -> dict[str, str]:
-    """Decrypt stored keys for registry construction. Never log the values."""
+    """Decrypt healthy stored keys for registry construction. Never log the values.
+
+    A saved credential remains visible in Settings after a failed verification, but it
+    must not remain routable. Only an explicitly verified ``CONNECTED`` record may enter
+    the live provider registry; auth failures, unavailable providers, and connections
+    with no usable models stay quarantined until a later successful verification.
+    """
     rows = (await session.execute(select(ProviderConnectionRecord))).scalars().all()
     secrets: dict[str, str] = {}
     for row in rows:
-        if row.status == ProviderConnectionStatus.DISCONNECTED.value:
+        if row.status != ProviderConnectionStatus.CONNECTED.value:
             continue
         try:
             secrets[row.provider_id] = decrypt_secret(settings, row.encrypted_api_key)
@@ -74,12 +80,12 @@ async def load_connection_secrets(session: AsyncSession, settings: Settings) -> 
 
 
 async def load_discovered_models(session: AsyncSession) -> dict[str, list[str]]:
-    """Model ids each connected key reported at connect time, keyed by provider id."""
+    """Model ids each healthy connected key reported, keyed by provider id."""
     rows = (await session.execute(select(ProviderConnectionRecord))).scalars().all()
     return {
         row.provider_id: list(row.discovered_models)
         for row in rows
-        if row.status != ProviderConnectionStatus.DISCONNECTED.value and row.discovered_models
+        if row.status == ProviderConnectionStatus.CONNECTED.value and row.discovered_models
     }
 
 

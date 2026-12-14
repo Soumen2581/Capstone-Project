@@ -206,11 +206,6 @@ class Collaboration:
             payload={"node_key": node_key},
         )
 
-    async def on_workflow_completed(self, *, workflow_id: uuid.UUID) -> None:
-        await self.events.append(
-            NetworkEventType.WORKFLOW_COMPLETED, workflow_id=workflow_id, payload={}
-        )
-
     async def _handoff(
         self,
         plan: WorkflowPlan,
@@ -271,10 +266,12 @@ class Collaboration:
                 extra={"node_key": output.node_key},
             )
         )
+        targets: list[dict[str, str]] = []
         for edge in plan.edges:
             if edge.source != output.node_key or not edge.pass_payload:
                 continue
             target = plan.node(edge.target)
+            targets.append({"node_key": edge.target, "agent_id": target.agent_id})
             await self.bus.send(
                 AgentMessageCreate(
                     sender=output.agent_id,
@@ -310,6 +307,13 @@ class Collaboration:
                     node_key=edge.target,
                     artifact_ids=(artifact.id,),
                 )
+            )
+        if targets:
+            await self.events.append(
+                NetworkEventType.HANDOFF_COMPLETED,
+                actor_id=output.agent_id,
+                workflow_id=workflow_id,
+                payload={"from_node": output.node_key, "targets": targets},
             )
 
     async def request_context(

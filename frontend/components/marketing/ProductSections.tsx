@@ -1,40 +1,39 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { useEffect, useRef, useState } from "react";
 
 import { WORKFLOW_STEPS } from "@/lib/design/agents";
 import { AgentNetwork } from "@/components/marketing/AgentNetwork";
-
-function Reveal({ children, delay = 0 }: { children: ReactNode; delay?: number }) {
-  const reduce = useReducedMotion();
-  return (
-    <motion.div
-      initial={reduce ? false : { opacity: 0, y: 24 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: "-10%" }}
-      transition={{ duration: 0.55, delay, ease: [0.22, 1, 0.36, 1] }}
-    >
-      {children}
-    </motion.div>
-  );
-}
+import { SectionAmbient } from "@/components/marketing/SectionAmbient";
+import { SectionReveal as Reveal } from "@/components/marketing/SectionReveal";
+import { useElementActivity, usePrefersReducedMotion } from "@/hooks/usePageMotion";
 
 export function WorkflowSection() {
-  const reduce = useReducedMotion();
+  const reduce = usePrefersReducedMotion();
+  const [sectionRef, active] = useElementActivity<HTMLElement>();
   const [step, setStep] = useState(0);
+  const [manualSelection, setManualSelection] = useState(false);
+  const automaticAdvances = useRef(0);
 
   useEffect(() => {
-    if (reduce) {
+    if (reduce || !active || manualSelection || automaticAdvances.current >= 3) {
       return;
     }
-    const id = window.setInterval(() => setStep((s) => (s + 1) % WORKFLOW_STEPS.length), 1600);
-    return () => window.clearInterval(id);
-  }, [reduce]);
+    let timer = 0;
+    const advance = () => {
+      automaticAdvances.current += 1;
+      setStep((current) => (current + 1) % WORKFLOW_STEPS.length);
+      if (automaticAdvances.current < 3) {
+        timer = window.setTimeout(advance, 1_600);
+      }
+    };
+    timer = window.setTimeout(advance, 1_600);
+    return () => window.clearTimeout(timer);
+  }, [active, manualSelection, reduce]);
 
   return (
-    <section className="mkt-section" id="how-it-works">
+    <section ref={sectionRef} className="mkt-section" id="how-it-works">
+      <SectionAmbient variant="dots" />
       <div className="mkt-grid">
         <Reveal>
           <p className="mkt-kicker">03 · The workflow</p>
@@ -43,7 +42,13 @@ export function WorkflowSection() {
         <ol className="workflow-rail" aria-label="Workflow stages">
           {WORKFLOW_STEPS.map((label, i) => (
             <li key={label} className={i <= step ? "on" : ""}>
-              <button type="button" onClick={() => setStep(i)}>
+              <button
+                type="button"
+                onClick={() => {
+                  setManualSelection(true);
+                  setStep(i);
+                }}
+              >
                 <span className="workflow-rail-index">{String(i + 1).padStart(2, "0")}</span>
                 <span className="workflow-rail-label">{label}</span>
               </button>
@@ -58,6 +63,7 @@ export function WorkflowSection() {
 export function CommunicationSection() {
   return (
     <section className="mkt-section mkt-section-dark" id="communication">
+      <SectionAmbient variant="threads" />
       <div className="mkt-grid">
         <Reveal>
           <p className="mkt-kicker light">04 · Agents talk to each other</p>
@@ -75,10 +81,57 @@ export function CommunicationSection() {
   );
 }
 
+const PRODUCT_FRAMES = [
+  {
+    src: "/marketing/tour-command.png",
+    label: "Tasks",
+    caption: "Submit a brief and watch Agent Mesh assemble the right specialist team.",
+  },
+  {
+    src: "/marketing/tour-work.png",
+    label: "Runs",
+    caption: "Follow authoritative progress, hand-offs, timing, and cost as work completes.",
+  },
+  {
+    src: "/marketing/tour-agents.png",
+    label: "Agents",
+    caption: "Search the roster and inspect capabilities, models, and current work.",
+  },
+  {
+    src: "/marketing/tour-build.png",
+    label: "Developer tools",
+    caption: "Compose a workflow DAG and inspect agent activity when you need deeper control.",
+  },
+  {
+    src: "/marketing/tour-settings.png",
+    label: "Settings",
+    caption: "Connect providers, verify readiness, and choose your routing preferences.",
+  },
+] as const;
+
 export function WorkspaceSection() {
-  const pillars = ["Tasks", "Agents", "Messages", "Artifacts", "Memory", "Workflows"];
+  const [frame, setFrame] = useState(0);
+  const reduce = usePrefersReducedMotion();
+  const [sectionRef, active] = useElementActivity<HTMLElement>();
+  const [manualSelection, setManualSelection] = useState(false);
+  const automaticallyAdvanced = useRef(false);
+
+  useEffect(() => {
+    if (reduce || !active || manualSelection || automaticallyAdvanced.current) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      automaticallyAdvanced.current = true;
+      setFrame((current) => (current + 1) % PRODUCT_FRAMES.length);
+    }, 3_200);
+    return () => window.clearTimeout(timer);
+  }, [active, manualSelection, reduce]);
+
+  const current = PRODUCT_FRAMES[frame]!;
+
   return (
-    <section className="mkt-section" id="workspace">
+    <section ref={sectionRef} className="mkt-section" id="workspace">
+      <SectionAmbient variant="veil" />
       <div className="mkt-grid">
         <Reveal>
           <p className="mkt-kicker">05 · One workspace</p>
@@ -88,45 +141,34 @@ export function WorkspaceSection() {
             work, not a pile of disconnected chats.
           </p>
         </Reveal>
-        <ul className="pillar-list">
-          {pillars.map((item, i) => (
-            <Reveal key={item} delay={i * 0.04}>
-              <li>{item}</li>
-            </Reveal>
-          ))}
-        </ul>
+
         <Reveal delay={0.08}>
-          <div className="product-preview" aria-hidden>
-            <div className="product-preview-chrome">
-              <span />
-              <span />
-              <span />
-              <em>localhost · Agent Mesh</em>
+          <div className="product-tour" aria-label="Workspace product tour">
+            <div className="product-tour-tabs" role="tablist">
+              {PRODUCT_FRAMES.map((item, index) => (
+                <button
+                  key={item.label}
+                  type="button"
+                  role="tab"
+                  aria-selected={index === frame}
+                  className={index === frame ? "on" : ""}
+                  onClick={() => {
+                    setManualSelection(true);
+                    setFrame(index);
+                  }}
+                >
+                  {item.label}
+                </button>
+              ))}
             </div>
-            <div className="product-preview-body">
-              <div className="product-preview-side">
-                <strong>Active task</strong>
-                <p>Go-to-market plan</p>
-              </div>
-              <div className="product-preview-agents">
-                <div className="pp-row on">
-                  <span>Research</span>
-                  <em>Working</em>
-                </div>
-                <div className="pp-row">
-                  <span>Analysis</span>
-                  <em>Waiting</em>
-                </div>
-                <div className="pp-row done">
-                  <span>Planning</span>
-                  <em>Complete</em>
-                </div>
-                <div className="pp-row">
-                  <span>Report</span>
-                  <em>Ready</em>
-                </div>
-              </div>
-            </div>
+            <figure className="product-tour-frame">
+              {/* eslint-disable-next-line @next/next/no-img-element -- local marketing capture */}
+              <img key={current.src} src={current.src} alt={`Agent Mesh ${current.label} workspace`} />
+              <figcaption>
+                <strong>{current.label}</strong>
+                <span>{current.caption}</span>
+              </figcaption>
+            </figure>
           </div>
         </Reveal>
       </div>
@@ -137,6 +179,7 @@ export function WorkspaceSection() {
 export function ModelsSection() {
   return (
     <section className="mkt-section mkt-section-muted">
+      <SectionAmbient variant="dots" />
       <div className="mkt-grid mkt-two">
         <Reveal>
           <p className="mkt-kicker">06 · AI models</p>
@@ -167,6 +210,7 @@ export function ModelsSection() {
 export function FreeAISection() {
   return (
     <section className="mkt-section">
+      <SectionAmbient variant="threads" />
       <div className="mkt-grid mkt-section-narrow">
         <Reveal>
           <p className="mkt-kicker">07 · Free AI</p>

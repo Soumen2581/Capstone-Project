@@ -1,50 +1,299 @@
 "use client";
 
-import type { WorkflowView } from "@/lib/types";
-import { formatWhen, shortAgentName } from "@/lib/office";
-import { BrandLogo } from "@/components/BrandLogo";
-import { ProviderIcon, providerIdFromModel } from "@/components/ProviderIcon";
-import { BRAND_NAME } from "@/lib/brand";
+import { ArrowRight, LoaderCircle, UsersRound } from "lucide-react";
 
-function resultText(workflow: WorkflowView): string | null {
+import type { WorkflowStreamState, WorkflowView } from "@/lib/types";
+import { TERMINAL_STATUSES } from "@/lib/types";
+import { formatWhen } from "@/lib/office";
+import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { CostSummary, formatUsd } from "@/components/CostSummary";
+import { FileDeliverables } from "@/components/FileDeliverables";
+import { TaskAttachmentSummary } from "@/components/TaskAttachmentPicker";
+import {
+  extractDeliverableFiles,
+  fileReplySummary,
+  requestWantsFile,
+  shortDescription,
+} from "@/lib/deliverables";
+
+function statusTone(status: string): string {
+  if (status === "completed") {
+    return "ok";
+  }
+  if (status === "failed" || status === "cancelled") {
+    return "err";
+  }
+  if (status === "skipped") {
+    return "warn";
+  }
+  if (status === "running" || status === "ready" || status === "awaiting_approval") {
+    return "info";
+  }
+  return "";
+}
+
+function LiveConnectionState({
+  state,
+  error,
+}: {
+  state?: WorkflowStreamState;
+  error?: string | null;
+}) {
+  if (!state || state === "idle" || state === "live" || state === "closed") {
+    return null;
+  }
+  const label =
+    state === "polling"
+      ? "Live stream unavailable — refreshing this run safely."
+      : state === "error"
+        ? "Live updates are unavailable. Open Run details to refresh."
+        : state === "reconnecting"
+          ? "Reconnecting live updates…"
+          : "Connecting live updates…";
+  return (
+    <p className="live-connection-state" role="status" aria-live="polite">
+      {label}
+      {error && state === "error" ? ` ${error}` : ""}
+    </p>
+  );
+}
+
+function TeamFormationState({
+  busy,
+  durable = false,
+  stopping = false,
+  streamState,
+  streamError,
+  controlBusy = false,
+  onCancel,
+}: {
+  busy: boolean;
+  durable?: boolean;
+  stopping?: boolean;
+  streamState?: WorkflowStreamState;
+  streamError?: string | null;
+  controlBusy?: boolean;
+  onCancel?: () => void;
+}) {
+  if (busy || durable) {
+    const title = stopping
+      ? "Stopping this run"
+      : durable
+        ? "Designing your specialist team"
+        : "Starting your task";
+    return (
+      <section className="team-formation-state is-busy" aria-label={title}>
+        <LoaderCircle className="team-formation-spinner" size={22} aria-hidden />
+        <div>
+          <h3>{title}</h3>
+          <p className="team-stage-label" role="status" aria-live="polite" aria-atomic="true">
+            {stopping
+              ? "Finishing any provider call already in progress before stopping."
+              : durable
+                ? "Analysing the brief and choosing the smallest team that can complete it."
+                : "Creating a durable run so you can safely leave or refresh this page."}
+          </p>
+          <p>
+            {durable
+              ? "The team will appear here as soon as its real roles are persisted."
+              : "This usually takes only a moment."}
+          </p>
+          <LiveConnectionState state={streamState} error={streamError} />
+          {durable && onCancel && !stopping && (
+            <button
+              type="button"
+              className="px-btn danger team-cancel-action"
+              onClick={onCancel}
+              disabled={controlBusy}
+            >
+              {controlBusy ? "Requesting stop…" : "Cancel run"}
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="team-formation-state" aria-label="How bespoke teams work">
+      <div className="team-formation-intro">
+        <UsersRound size={22} aria-hidden />
+        <div>
+          <h3>Every task gets its own specialist team</h3>
+          <p>
+            Agent Mesh can create up to three specialists for the work, then a synthesizer combines
+            their contributions into one finished result.
+          </p>
+        </div>
+      </div>
+      <ol className="team-formation-flow">
+        <li>
+          <strong>Understand the brief</strong>
+          <span>Outcome, context, and constraints</span>
+        </li>
+        <ArrowRight aria-hidden />
+        <li>
+          <strong>Choose specialists</strong>
+          <span>Roles matched to the task</span>
+        </li>
+        <ArrowRight aria-hidden />
+        <li>
+          <strong>Synthesize the result</strong>
+          <span>One coherent response</span>
+        </li>
+      </ol>
+    </section>
+  );
+}
+
+function TeamRunSummary({
+  workflow,
+  streamState,
+  streamError,
+  controlBusy,
+  onCancel,
+}: {
+  workflow: WorkflowView;
+  streamState?: WorkflowStreamState;
+  streamError?: string | null;
+  controlBusy: boolean;
+  onCancel: () => void;
+}) {
+  if (workflow.nodes.length === 0) {
+    return null;
+  }
+
+  const bespoke = workflow.selection.generated === true;
+  const simulated = workflow.nodes.some((node) =>
+    node.executions.some(
+      (execution) => execution.provider === "fake" || execution.model?.startsWith("fake:"),
+    ),
+  );
+  const teamLabel = bespoke ? "Specialist team" : "Working team";
+  const agents = new Set(workflow.nodes.map((node) => node.agent_id)).size;
+  const startedAt = workflow.started_at ? Date.parse(workflow.started_at) : Number.NaN;
+  const completedAt = workflow.completed_at ? Date.parse(workflow.completed_at) : Number.NaN;
+  const durationMilliseconds =
+    Number.isFinite(startedAt) && Number.isFinite(completedAt) && completedAt >= startedAt
+      ? completedAt - startedAt
+      : null;
+  const durationLabel =
+    durationMilliseconds === null
+      ? null
+      : durationMilliseconds < 1000
+        ? "<1s"
+        : Math.round(durationMilliseconds / 1000) < 60
+          ? `${Math.round(durationMilliseconds / 1000)}s`
+          : `${Math.floor(durationMilliseconds / 60000)}m ${Math.round(
+              (durationMilliseconds % 60000) / 1000,
+            )}s`;
+  const metrics = [
+    `${agents} ${agents === 1 ? "agent" : "agents"}`,
+    durationLabel,
+    workflow.total_cost_usd > 0 ? formatUsd(workflow.total_cost_usd) : null,
+  ].filter((value): value is string => Boolean(value));
+
+  return (
+    <section className="team-run-summary" aria-label={`${teamLabel} for this run`}>
+      <div className="team-run-head">
+        <div>
+          <h3>{teamLabel}</h3>
+          <p>{metrics.join(" · ")}</p>
+        </div>
+        <div className="team-run-controls">
+          <span
+            className={`team-run-status ${
+              simulated && workflow.status === "completed" ? "info" : statusTone(workflow.status)
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            {workflow.cancel_requested
+              ? "Stopping"
+              : workflow.status === "completed"
+                ? simulated
+                  ? "Simulation ready"
+                  : "Result ready"
+                : workflow.status.replaceAll("_", " ")}
+          </span>
+          {!TERMINAL_STATUSES.has(workflow.status) && (
+            <button
+              type="button"
+              className="px-btn danger"
+              disabled={controlBusy || workflow.cancel_requested}
+              onClick={onCancel}
+            >
+              {workflow.cancel_requested ? "Stop requested" : "Cancel run"}
+            </button>
+          )}
+        </div>
+      </div>
+      <LiveConnectionState state={streamState} error={streamError} />
+      <ol className="team-roster">
+        {workflow.nodes.map((node) => (
+          <li key={node.key}>
+            <span className={`status-dot ${statusTone(node.status)}`} aria-hidden />
+            <div className="team-roster-copy">
+              <strong>{node.agent_name || node.agent_id}</strong>
+              <span>{node.objective}</span>
+            </div>
+            <span className="team-roster-status">{node.status.replaceAll("_", " ")}</span>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function resultText(workflow: WorkflowView, asFile: boolean): string | null {
   const result = workflow.final_result;
-  const fromNodes = workflow.nodes
-    .map((node) => nodeBody(node.result))
-    .filter((text): text is string => Boolean(text && text.trim()));
-
-  const richestNode = fromNodes.reduce<string | null>((best, text) => {
-    if (!best || text.length > best.length) {
-      return text;
+  if (asFile) {
+    const files = extractDeliverableFiles(
+      result,
+      ...workflow.nodes.map((node) => node.result),
+    );
+    if (files.length > 0 || (result && typeof result.summary === "string")) {
+      return fileReplySummary(result, files);
     }
-    return best;
-  }, null);
+  }
 
+  // Trust the workflow's synthesised `answer` — do not swap in a longer intermediate
+  // node body (that often mixes drafts and invents details).
   if (result && Object.keys(result).length > 0) {
     if (typeof result.answer === "string" && result.answer.trim()) {
-      const answer = result.answer.trim();
-      // Prefer a fuller node deliverable when synthesis only kept a short summary label.
-      if (richestNode && richestNode.length > answer.length + 40) {
-        return richestNode;
+      if (asFile) {
+        return fileReplySummary(result, extractDeliverableFiles(result));
       }
-      return answer;
+      return result.answer.trim();
     }
     if (typeof result.summary === "string" && result.summary.trim()) {
-      return richestNode && richestNode.length > result.summary.length
-        ? richestNode
-        : result.summary;
+      if (asFile) {
+        return shortDescription(result.summary);
+      }
+      return result.summary.trim();
     }
   }
 
-  if (richestNode) {
-    return richestNode;
+  const fromNodes = workflow.nodes
+    .map((node) => nodeBody(node.result, asFile))
+    .filter((text): text is string => Boolean(text && text.trim()));
+  if (fromNodes[0]) {
+    return fromNodes[0];
   }
   if (result && Object.keys(result).length > 0) {
-    return JSON.stringify(result, null, 2);
+    return asFile ? fileReplySummary(result, []) : JSON.stringify(result, null, 2);
   }
   return null;
 }
 
-function nodeBody(result: Record<string, unknown>): string | null {
+function nodeBody(result: Record<string, unknown>, asFile: boolean): string | null {
+  if (asFile) {
+    const files = extractDeliverableFiles(result);
+    if (files.length > 0 || typeof result.summary === "string") {
+      return fileReplySummary(result, files);
+    }
+  }
+
   for (const key of ["answer", "document", "content", "code"] as const) {
     const value = result[key];
     if (typeof value === "string" && value.trim()) {
@@ -70,7 +319,10 @@ function nodeBody(result: Record<string, unknown>): string | null {
       }
     }
     if (blocks.length > 0) {
-      const summary = typeof result.summary === "string" ? result.summary.trim() : "";
+      const summary =
+        typeof result.summary === "string" && result.summary.trim()
+          ? shortDescription(result.summary)
+          : "";
       return summary ? `${summary}\n\n${blocks.join("\n\n")}` : blocks.join("\n\n");
     }
   }
@@ -90,13 +342,16 @@ function nodeBody(result: Record<string, unknown>): string | null {
       }
     }
     if (blocks.length > 0) {
-      const summary = typeof result.summary === "string" ? result.summary.trim() : "";
+      const summary =
+        typeof result.summary === "string" && result.summary.trim()
+          ? shortDescription(result.summary)
+          : "";
       return summary ? `${summary}\n\n${blocks.join("\n\n")}` : blocks.join("\n\n");
     }
   }
 
   if (typeof result.summary === "string" && result.summary.trim()) {
-    return result.summary;
+    return asFile ? shortDescription(result.summary) : result.summary;
   }
   return null;
 }
@@ -105,85 +360,114 @@ function TurnView({
   turn,
   active,
   busy,
+  streamState,
+  streamError,
+  controlBusy,
+  onCancel,
 }: {
   turn: WorkflowView;
   active: boolean;
   busy: boolean;
+  streamState?: WorkflowStreamState;
+  streamError?: string | null;
+  controlBusy: boolean;
+  onCancel: () => void;
 }) {
-  const answer = resultText(turn);
+  const asFile = requestWantsFile(turn.request);
+  const answer = resultText(turn, asFile);
   const live =
     turn.status === "running" ||
     turn.status === "pending" ||
     turn.status === "awaiting_approval";
 
+  const files = asFile
+    ? extractDeliverableFiles(
+        turn.final_result,
+        ...turn.nodes.map((node) => node.result),
+      )
+    : [];
+  const showResult =
+    turn.status === "completed" && (Boolean(answer) || (asFile && files.length > 0));
+  const hasUsage =
+    turn.total_cost_usd > 0 || turn.nodes.some((node) => node.executions.length > 0);
+  const failedMessage =
+    turn.status === "failed"
+      ? turn.error ||
+        turn.nodes.map((node) => node.executions.at(-1)?.error_message).find(Boolean) ||
+        null
+      : null;
+
   return (
-    <>
+    <section className="chat-turn">
       <article className="chat-bubble user">
-        <div className="chat-role">You</div>
         <div className="chat-body">{turn.request}</div>
-        <div className="meta">{formatWhen(turn.created_at)}</div>
+        <TaskAttachmentSummary attachments={turn.attachments ?? []} />
       </article>
 
-      {turn.nodes.map((node) => {
-        const last = node.executions.at(-1);
-        const nodeAnswer = nodeBody(node.result);
-        return (
-          <article className="chat-bubble agent" key={node.key}>
-            <div className="chat-role">
-              {node.agent_name || shortAgentName(node.agent_id ?? node.key)}
-              <span className={`pill ${node.status === "completed" ? "ok" : node.status === "failed" ? "err" : "warn"}`}>
-                {node.status.replaceAll("_", " ")}
-              </span>
-            </div>
-            <div className="chat-body">
-              {node.status === "failed" && (node.executions.at(-1)?.error_message || turn.error) && (
-                <p className="banner-err" style={{ marginBottom: 8 }}>
-                  {last?.error_message || turn.error}
-                </p>
-              )}
-              {nodeAnswer ||
-                (node.status === "running" || node.status === "ready"
-                  ? "Working…"
-                  : node.status === "waiting"
-                    ? "Waiting…"
-                    : node.objective.slice(0, 160) + (node.objective.length > 160 ? "…" : ""))}
-            </div>
-            {last?.model && (
-              <div className="meta model-meta">
-                {providerIdFromModel(last.model) && (
-                  <ProviderIcon providerId={providerIdFromModel(last.model)!} size={14} />
-                )}
-                {last.model}
-                {last.latency_ms ? ` · ${Math.round(last.latency_ms)} ms` : ""}
-              </div>
-            )}
-          </article>
-        );
-      })}
+      <TeamRunSummary
+        workflow={turn}
+        streamState={active ? streamState : undefined}
+        streamError={active ? streamError : null}
+        controlBusy={controlBusy}
+        onCancel={onCancel}
+      />
 
-      {active && (live || busy) && (
-        <article className="chat-bubble agent thinking">
-          <div className="chat-role">{BRAND_NAME}</div>
-          <div className="chat-body">
-            <span className="status-dot info" aria-hidden /> Agents are working…
+      {active && (live || busy) && turn.nodes.length === 0 && (
+        <TeamFormationState
+          busy={busy}
+          durable
+          stopping={turn.cancel_requested}
+          streamState={streamState}
+          streamError={streamError}
+          controlBusy={controlBusy}
+          onCancel={onCancel}
+        />
+      )}
+
+      {turn.status === "cancelled" && turn.nodes.length === 0 && (
+        <section className="team-formation-state" aria-label="Run cancelled">
+          <h3>Run cancelled</h3>
+          <p>No specialist work started. Your original brief remains in this conversation.</p>
+        </section>
+      )}
+
+      {showResult && (
+        <article className="chat-bubble agent result">
+          {asFile ? (
+            files.length > 0 ? (
+              <FileDeliverables
+                files={files}
+                description={answer ?? fileReplySummary(turn.final_result, files)}
+              />
+            ) : answer ? (
+              <div className="chat-body">{answer}</div>
+            ) : null
+          ) : (
+            <ChatMarkdown content={answer ?? ""} />
+          )}
+          <div className="chat-turn-meta">
+            <span>{formatWhen(turn.created_at)}</span>
+            {turn.total_cost_usd > 0 && <span>{formatUsd(turn.total_cost_usd)}</span>}
           </div>
         </article>
       )}
 
-      {turn.status === "completed" && answer && (
-        <article className="chat-bubble agent result">
-          <div className="chat-role">Result</div>
-          <pre className="chat-body answer">{answer}</pre>
-        </article>
+      {turn.status === "completed" && hasUsage && (
+        <details
+          className="chat-run-metadata"
+          data-testid={`models-usage-${turn.id}`}
+        >
+          <summary>Models &amp; usage</summary>
+          <CostSummary workflow={turn} compact />
+        </details>
       )}
 
-      {turn.status === "failed" && turn.error && turn.nodes.length === 0 && (
+      {failedMessage && (
         <article className="chat-bubble agent">
-          <div className="chat-role">{BRAND_NAME}</div>
-          <p className="banner-err">{turn.error}</p>
+          <p className="banner-err">{failedMessage}</p>
         </article>
       )}
-    </>
+    </section>
   );
 }
 
@@ -191,47 +475,58 @@ export function ChatThread({
   workflow,
   history = [],
   busy,
+  controlBusy,
+  pendingRequest = null,
+  streamState,
+  streamError,
+  onCancel,
   onOpenWork,
 }: {
   workflow: WorkflowView | null;
   history?: WorkflowView[];
   busy: boolean;
+  controlBusy: boolean;
+  pendingRequest?: string | null;
+  streamState: WorkflowStreamState;
+  streamError?: string | null;
+  onCancel: () => void;
   onOpenWork: () => void;
 }) {
   if (!workflow && history.length === 0) {
+    const formingTeam = busy && Boolean(pendingRequest);
     return (
-      <div className="chat-thread empty">
-        <div className="empty-state">
-          {busy ? (
-            <div className="empty-orb loading" aria-hidden />
-          ) : (
-            <BrandLogo size={64} variant="mark" className="empty-brand-logo" />
-          )}
-          <h3>{busy ? "Starting…" : "Start a conversation"}</h3>
-          <p>
-            {busy
-              ? "Assigning specialists and opening the thread."
-              : `Describe a task below. ${BRAND_NAME} specialists plan, collaborate across models, and stream the answer here.`}
-          </p>
-        </div>
+      <div className={`chat-thread empty${formingTeam ? " has-pending-task" : ""}`}>
+        {pendingRequest && (
+          <article className="chat-bubble user pending-task-brief">
+            <div className="chat-body">{pendingRequest}</div>
+          </article>
+        )}
+        <TeamFormationState busy={formingTeam} />
       </div>
     );
   }
 
-  // Prior turns first, then the active one. Each turn keeps its own request and result,
-  // so a follow-up reads as a continuation rather than a fresh thread.
   const turns = [...history, ...(workflow ? [workflow] : [])];
   const activeId = workflow?.id ?? null;
 
   return (
     <div className="chat-thread">
       {turns.map((turn) => (
-        <TurnView key={turn.id} turn={turn} active={turn.id === activeId} busy={busy} />
+        <TurnView
+          key={turn.id}
+          turn={turn}
+          active={turn.id === activeId}
+          busy={busy}
+          streamState={streamState}
+          streamError={streamError}
+          controlBusy={controlBusy}
+          onCancel={onCancel}
+        />
       ))}
 
       <div className="chat-thread-actions">
         <button type="button" className="px-btn ghost" onClick={onOpenWork}>
-          View workflow details
+          View run details
         </button>
       </div>
     </div>
