@@ -280,7 +280,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 - [Sprint 2 Burndown Chart](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-burndown.png) | [Sprint 2 Completed Tasks](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-completed-tasks.png) (SCRUM board)
 
 ### Sprint 3
-- [Sprint 3 Burndown Chart](sprints/sprint-3-burndown.png) | [Sprint 3 Completed Tasks](sprints/sprint-3-completed-tasks.md)
+- [Sprint 3 Burndown Chart](sprints/sprint-3-burndown.jpeg) | [Sprint 3 Completed Tasks](sprints/sprint-3-completed-tasks.md)
 
 ## Sprint Planning
 
