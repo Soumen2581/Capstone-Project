@@ -281,7 +281,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 - [Sprint 2 Burndown Chart](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-burndown.png) | [Sprint 2 Completed Tasks](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-2-completed-tasks.png) (SCRUM board)
 
 ### Sprint 3
-- [Sprint 3 Burndown Chart](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-3-burndown.png) | [Sprint 3 Completed Tasks](https://github.com/Sutej12/agent-mesh/blob/main/docs/wiki/sprints/sprint-3-completed-tasks.png) *(pending upload)*
+- [Sprint 3 Burndown Chart](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/wiki/sprints/sprint-3-burndown.png) | [Sprint 3 Completed Tasks](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/wiki/sprints/sprint-3-completed-tasks.png)
 
 ## Sprint Planning
 
@@ -343,7 +343,7 @@ From Sprint 0 — *Who we're building Agent Mesh for*:
 - [View Sprint 2 User Stories as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/user-stories/AgentMesh_Sprint2_UserStories.pdf) | [Download as Excel Workbook](https://github.com/Sutej12/agent-mesh/raw/main/docs/agile/user-stories/AgentMesh_Sprint2_UserStories.xlsx)
 
 #### Sprint 3
-- [View Sprint 3 User Stories as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/user-stories/AgentMesh_Sprint3_UserStories.pdf) | [Download as Excel Workbook](https://github.com/Sutej12/agent-mesh/raw/main/docs/agile/user-stories/AgentMesh_Sprint3_UserStories.xlsx) *(pending upload)*
+- [View Sprint 3 User Stories as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/agile/user-stories/AgentMesh_Sprint3_UserStories.pdf) | [Download as Excel Workbook](https://github.com/Soumen2581/Capstone-Project/raw/master/docs/agile/user-stories/AgentMesh_Sprint3_UserStories.xlsx)
 
 ### Application Test Cases
 
@@ -354,7 +354,7 @@ From Sprint 0 — *Who we're building Agent Mesh for*:
 - [View Sprint 2 Test Cases as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/test-cases/AgentMesh_Sprint2_TestCases.pdf) | [Download as Excel Workbook](https://github.com/Sutej12/agent-mesh/raw/main/docs/agile/test-cases/AgentMesh_Sprint2_TestCases.xlsx)
 
 #### Sprint 3
-- [View Sprint 3 Test Cases as PDF](https://github.com/Sutej12/agent-mesh/blob/main/docs/agile/test-cases/AgentMesh_Sprint3_TestCases.pdf) | [Download as Excel Workbook](https://github.com/Sutej12/agent-mesh/raw/main/docs/agile/test-cases/AgentMesh_Sprint3_TestCases.xlsx) *(pending upload)*
+- [View Sprint 3 Test Cases as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/agile/test-cases/AgentMesh_Sprint3_TestCases.pdf) | [Download as Excel Workbook](https://github.com/Soumen2581/Capstone-Project/raw/master/docs/agile/test-cases/AgentMesh_Sprint3_TestCases.xlsx)
 
 ## Source Code
 
