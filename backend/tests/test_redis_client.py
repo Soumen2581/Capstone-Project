@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from typing import cast
+
 import pytest
+import redis.asyncio as aioredis
 
 from app.core import redis_client
 from app.core.config import Settings
@@ -20,14 +23,14 @@ async def test_redis_client_uses_bounded_connect_and_read_timeouts(
         async def aclose(self) -> None:
             return None
 
-    fake = FakeRedis()
+    fake = cast(aioredis.Redis, FakeRedis())
 
-    def fake_from_url(url: str, **kwargs: object) -> FakeRedis:
+    def fake_from_url(url: str, **kwargs: object) -> aioredis.Redis:
         captured["url"] = url
         captured.update(kwargs)
         return fake
 
-    monkeypatch.setattr(redis_client.aioredis, "from_url", fake_from_url)
+    monkeypatch.setattr(aioredis, "from_url", fake_from_url)
     settings = Settings(
         _env_file=None,
         rate_limit_backend="redis",
