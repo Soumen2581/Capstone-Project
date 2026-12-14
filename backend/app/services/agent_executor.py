@@ -22,6 +22,7 @@ from app.domain.enums import ErrorKind, ExecutionStatus
 from app.providers.base import (
     CompletionRequest,
     CompletionResponse,
+    ImageInput,
     LLMProvider,
     ModelSpec,
     ProviderError,
@@ -324,6 +325,11 @@ class AgentExecutor:
             temperature=preference.temperature,
             response_schema=agent.output_schema,
             timeout_seconds=agent.limits.timeout_seconds,
+            images=tuple(
+                ImageInput(media_type=attachment.content_type, data=attachment.data)
+                for attachment in agent_input.attachments
+                if attachment.kind == "image" and attachment.data is not None
+            ),
         )
 
     @staticmethod

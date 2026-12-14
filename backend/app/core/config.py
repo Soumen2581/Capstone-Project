@@ -161,6 +161,10 @@ class Settings(BaseSettings):
     # Where generated files are stored. The download API checks ownership and never
     # returns this path to clients.
     artifact_dir: str = "data/artifacts"
+    # Uploaded task inputs are stored in Postgres so they survive Render's ephemeral
+    # filesystem. These hard limits bound database growth and provider context size.
+    attachment_max_file_bytes: int = Field(default=10 * 1024 * 1024, ge=1024, le=10 * 1024 * 1024)
+    attachment_extract_max_chars: int = Field(default=40_000, ge=2_000, le=200_000)
 
     @field_validator("cors_allow_origins", "allowed_hosts", mode="before")
     @classmethod

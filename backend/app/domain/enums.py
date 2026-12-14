@@ -48,6 +48,7 @@ class ModelTrait(StrEnum):
     CHEAP = "cheap"
     LONG_CONTEXT = "long_context"
     STRUCTURED_OUTPUT = "structured_output"
+    VISION = "vision"
 
 
 class RoutingStrategy(StrEnum):

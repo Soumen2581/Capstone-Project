@@ -19,6 +19,7 @@ from app.api.dependencies import (
 )
 from app.schemas.api import WorkflowView
 from app.schemas.workflow import TaskRequest
+from app.services.attachments import AttachmentError
 from app.services.generative_service import GenerativeOrchestrator
 from app.services.orchestration_service import (
     UnknownModelOverrideError,
@@ -64,6 +65,11 @@ async def submit_task(
     (trait router + agent Fixed bindings), ``one`` (``shared_model`` for every agent),
     or ``mixed`` (``model_overrides`` per agent). Omit strategy fields to keep Auto.
     """
+    if request.attachment_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="File attachments are supported on bespoke-team tasks.",
+        )
     try:
         if wait:
             result = await service.submit(request, owner_id=operator.id)
@@ -131,7 +137,7 @@ async def submit_generative_task(
         return WorkflowView.from_record(
             await repository.get_workflow(pending.workflow_id, owner_id=operator.id)
         )
-    except UnservableRequestError as exc:
+    except (UnservableRequestError, AttachmentError) as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
         ) from exc

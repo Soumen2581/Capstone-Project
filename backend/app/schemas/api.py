@@ -9,11 +9,12 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.builtin import agent_display_name
 from app.domain.enums import ExecutionStatus, NodeStatus, WorkflowStatus
 from app.models.workflow import WorkflowRecord
+from app.schemas.attachments import AttachmentView
 from app.schemas.execution import AgentOutput
 
 
@@ -90,6 +91,7 @@ class WorkflowView(BaseModel):
     task_id: uuid.UUID
     status: WorkflowStatus
     request: str = ""
+    attachments: list[AttachmentView] = Field(default_factory=list)
     owner_id: str = "operator"
     #: The prior turn when this workflow continues a conversation; null for the root.
     parent_workflow_id: uuid.UUID | None = None
@@ -166,6 +168,7 @@ class WorkflowView(BaseModel):
             task_id=record.task_id,
             status=WorkflowStatus(record.status),
             request=record.task.request if record.task is not None else "",
+            attachments=_attachment_views(record),
             owner_id=record.owner_id,
             parent_workflow_id=record.parent_workflow_id,
             nodes=nodes,
@@ -186,6 +189,20 @@ class WorkflowView(BaseModel):
             started_at=record.started_at,
             completed_at=record.completed_at,
         )
+
+
+def _attachment_views(record: WorkflowRecord) -> list[AttachmentView]:
+    """Read the safe metadata snapshot while tolerating legacy task rows."""
+    raw = record.task.parameters.get("attachments")
+    if not isinstance(raw, list):
+        return []
+    views: list[AttachmentView] = []
+    for item in raw:
+        try:
+            views.append(AttachmentView.model_validate(item))
+        except ValidationError:
+            continue
+    return views
 
 
 def _approval_view(payload: dict[str, object] | None) -> ApprovalView | None:

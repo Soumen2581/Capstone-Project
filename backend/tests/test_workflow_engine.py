@@ -6,13 +6,16 @@ executed for real — every node, every attempt, every row — without a network
 
 from __future__ import annotations
 
+import io
 import json
 import uuid
 from typing import cast
 
+from fastapi import UploadFile
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.datastructures import Headers
 
 from app.agents.registry import DatabaseAgentRegistry
 from app.domain.enums import ErrorKind, ExecutionStatus, NodeStatus, TaskStatus, WorkflowStatus
@@ -27,6 +30,7 @@ from app.schemas.agent import AgentLimits, ModelPreference, RetryPolicy
 from app.schemas.execution import AgentInput, TokenUsage
 from app.schemas.workflow import TaskRequest, WorkflowEdge, WorkflowNode, WorkflowPlan
 from app.services.agent_executor import AgentExecutor, ExecutionContext
+from app.services.attachments import create_uploaded_attachment
 from app.services.orchestration_service import OrchestrationService, UnservableRequestError
 from app.services.workflow_repository import WorkflowRepository
 from app.workflows.engine import WorkflowEngine, WorkflowRun, restore_run
@@ -127,6 +131,48 @@ async def test_first_node_receives_no_upstream(seeded_session: AsyncSession) -> 
     await engine_for(seeded_session, provider).run(workflow.id, task.id, plan)
 
     assert "Result from" not in provider.requests[0].user_prompt
+
+
+async def test_only_designated_inspector_receives_bound_attachment(
+    seeded_session: AsyncSession,
+) -> None:
+    provider = FakeProvider()
+    provider.queue_json(SECURITY_FINDINGS)
+    provider.queue_json(CODE_CHANGES)
+    repository = WorkflowRepository(seeded_session)
+    uploaded = await create_uploaded_attachment(
+        seeded_session,
+        UploadFile(
+            file=io.BytesIO(b"label,score\nfraud,0.98\n"),
+            filename="classification.csv",
+            headers=Headers({"content-type": "text/csv"}),
+        ),
+        owner_id="operator",
+        max_bytes=10 * 1024 * 1024,
+        extract_max_chars=40_000,
+    )
+    plan = WorkflowPlan(
+        nodes=(
+            WorkflowNode(
+                key="security",
+                agent_id="security-agent",
+                objective="Inspect the attached data",
+                parameters={"uses_attachments": True},
+            ),
+            WorkflowNode(key="coding", agent_id="coding-agent", objective="Use the findings"),
+        ),
+        edges=(WorkflowEdge(source="security", target="coding"),),
+    )
+    task = await repository.create_task(
+        TaskRequest(request="Classify the rows", attachment_ids=[uploaded.id])
+    )
+    workflow = await repository.create_workflow(task.id, plan)
+
+    await engine_for(seeded_session, provider).run(workflow.id, task.id, plan)
+
+    assert "classification.csv" in provider.requests[0].user_prompt
+    assert "fraud | 0.98" in provider.requests[0].user_prompt
+    assert "# Uploaded file evidence" not in provider.requests[1].user_prompt
 
 
 async def test_each_node_is_persisted_as_completed(seeded_session: AsyncSession) -> None:

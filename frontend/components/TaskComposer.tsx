@@ -2,6 +2,7 @@
 
 import { FormEvent, KeyboardEvent, useRef } from "react";
 
+import { TaskAttachmentPicker } from "@/components/TaskAttachmentPicker";
 import type { AgentSummary, RoutingStrategy } from "@/lib/types";
 
 const EXAMPLES = [
@@ -40,6 +41,9 @@ export function TaskComposer({
   onMaxCost,
   freeOnlyBlocked,
   onSubmit,
+  taskFiles = [],
+  onTaskFiles = () => undefined,
+  uploadingAttachments = false,
   compact = false,
   bespokeTeam = false,
 }: {
@@ -72,6 +76,9 @@ export function TaskComposer({
   onMaxCost: (value: string) => void;
   freeOnlyBlocked: string | null;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  taskFiles?: File[];
+  onTaskFiles?: (files: File[]) => void;
+  uploadingAttachments?: boolean;
   compact?: boolean;
   bespokeTeam?: boolean;
 }) {
@@ -177,6 +184,14 @@ export function TaskComposer({
             disabled={busy || noModels || providerLoading || providerError}
           />
         </label>
+        {bespokeTeam && (
+          <TaskAttachmentPicker
+            files={taskFiles}
+            onFilesChange={onTaskFiles}
+            disabled={busy || noModels || providerLoading || providerError}
+            uploading={uploadingAttachments}
+          />
+        )}
         {!noModels && !providerLoading && !providerError && (
           <p
             className="meta"
@@ -219,7 +234,15 @@ export function TaskComposer({
             data-testid="assign-work"
             disabled={!canSubmit}
           >
-            {busy ? (compact ? "Sending…" : "Creating team…") : compact ? "Send" : "Start task"}
+            {uploadingAttachments
+              ? "Uploading files…"
+              : busy
+                ? compact
+                  ? "Sending…"
+                  : "Creating team…"
+                : compact
+                  ? "Send"
+                  : "Start task"}
           </button>
           <button
             type="button"

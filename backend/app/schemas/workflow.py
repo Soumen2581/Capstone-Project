@@ -40,6 +40,7 @@ class TaskRequest(BaseModel):
     routing_strategy: RoutingStrategy = RoutingStrategy.AUTO
     shared_model: str | None = Field(default=None, max_length=128)
     model_overrides: dict[str, str] = Field(default_factory=dict)
+    attachment_ids: list[uuid.UUID] = Field(default_factory=list, max_length=5)
     #: When set, this run continues a conversation: the prior workflow's result is
     #: threaded into the new plan as context so agents build on it instead of starting
     #: over. A missing or unowned parent is ignored (the run proceeds as a fresh task).
@@ -47,6 +48,8 @@ class TaskRequest(BaseModel):
 
     @model_validator(mode="after")
     def _validate_overrides(self) -> TaskRequest:
+        if len(self.attachment_ids) != len(set(self.attachment_ids)):
+            raise ValueError("attachment_ids must be unique")
         if self.agent_ids is not None:
             if not self.agent_ids:
                 raise ValueError("agent_ids must be non-empty when provided")

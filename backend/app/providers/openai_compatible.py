@@ -11,6 +11,7 @@ Vendor HTTP details, status codes, and response parsing stop here. Callers see
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from collections.abc import AsyncIterator
@@ -26,8 +27,10 @@ from app.providers.base import (
     ModelSpec,
     ProviderConfigurationError,
     ProviderError,
+    estimate_request_input_tokens,
     estimate_tokens,
     parse_retry_after_seconds,
+    require_image_support,
 )
 from app.schemas.execution import TokenUsage
 
@@ -68,7 +71,7 @@ class OpenAICompatibleProvider(LLMProvider):
         return self.models
 
     def estimate_cost(self, request: CompletionRequest) -> float:
-        prompt_tokens = estimate_tokens(request.system_prompt + request.user_prompt)
+        prompt_tokens = estimate_request_input_tokens(request)
         # Assume maximum output: this estimate guards a spend limit, so the error must
         # be on the expensive side.
         return request.model.cost_for(
@@ -185,11 +188,28 @@ class OpenAICompatibleProvider(LLMProvider):
         return ids
 
     def _build_payload(self, request: CompletionRequest, *, stream: bool) -> dict[str, object]:
+        require_image_support(request, provider=self.name)
+        user_content: str | list[dict[str, object]] = request.user_prompt
+        if request.images:
+            user_content = [{"type": "text", "text": request.user_prompt}]
+            user_content.extend(
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": (
+                            f"data:{image.media_type};base64,"
+                            f"{base64.b64encode(image.data).decode('ascii')}"
+                        ),
+                        "detail": "auto",
+                    },
+                }
+                for image in request.images
+            )
         payload: dict[str, object] = {
             "model": request.model.model_name,
             "messages": [
                 {"role": "system", "content": request.system_prompt},
-                {"role": "user", "content": request.user_prompt},
+                {"role": "user", "content": user_content},
             ],
             "max_tokens": min(request.max_output_tokens, request.model.max_output_tokens),
             "temperature": request.temperature,
@@ -315,7 +335,7 @@ class OpenAICompatibleProvider(LLMProvider):
             # Some compatible gateways omit usage; estimate so cost tracking never
             # silently reports zero spend.
             usage = TokenUsage(
-                input_tokens=estimate_tokens(request.system_prompt + request.user_prompt),
+                input_tokens=estimate_request_input_tokens(request),
                 output_tokens=estimate_tokens(content),
             )
 
@@ -362,6 +382,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
                     ModelTrait.CODING,
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=128_000,
@@ -380,6 +401,7 @@ class OpenAIProvider(OpenAICompatibleProvider):
                     ModelTrait.CHEAP,
                     ModelTrait.CODING,
                     ModelTrait.STRUCTURED_OUTPUT,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=128_000,
@@ -501,6 +523,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
                     ModelTrait.CODING,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=1_000_000,
@@ -522,6 +545,7 @@ class GeminiProvider(OpenAICompatibleProvider):
                     ModelTrait.LONG_CONTEXT,
                     ModelTrait.STRUCTURED_OUTPUT,
                     ModelTrait.CODING,
+                    ModelTrait.VISION,
                 }
             ),
             context_tokens=1_000_000,

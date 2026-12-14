@@ -20,6 +20,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -125,6 +126,46 @@ class ArtifactRecord(Base, TimestampMixin):
         Index("ix_artifacts_created_by", "created_by"),
         Index("ix_artifacts_owner_id", "owner_id"),
     )
+
+
+class ArtifactBlobRecord(Base):
+    """Private bytes and bounded extracted text for an uploaded input artifact.
+
+    ``ArtifactRecord`` remains the safe metadata/reference returned by the existing
+    network APIs. Keeping the blob in a separate table makes it impossible for an
+    ordinary artifact serialization to leak uploaded file contents.
+    """
+
+    __tablename__ = "artifact_blobs"
+
+    artifact_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("artifacts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    extracted_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class TaskAttachmentRecord(Base):
+    """Durable, ordered binding from a task to an operator-owned input artifact."""
+
+    __tablename__ = "task_attachments"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("tasks.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    artifact_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("artifacts.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    position: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+    __table_args__ = (Index("ix_task_attachments_artifact", "artifact_id"),)
 
 
 class DecisionRecord(Base, TimestampMixin):

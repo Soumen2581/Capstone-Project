@@ -339,7 +339,15 @@ class ArtifactStore:
         return self._view(row)
 
     async def get(self, artifact_id: uuid.UUID) -> ArtifactView | None:
-        row = await self._session.get(ArtifactRecord, artifact_id)
+        # Uploaded task inputs are private operator data. They share the artifact table
+        # for ownership/lifecycle bookkeeping, but are intentionally available only
+        # through the authenticated attachments API.
+        row = await self._session.scalar(
+            select(ArtifactRecord).where(
+                ArtifactRecord.id == artifact_id,
+                ~ArtifactRecord.uri.like("attachment://%"),
+            )
+        )
         return None if row is None else self._view(row)
 
     async def list(
@@ -349,7 +357,7 @@ class ArtifactStore:
         workflow_id: uuid.UUID | None = None,
         limit: int = 50,
     ) -> list[ArtifactView]:
-        query = select(ArtifactRecord)
+        query = select(ArtifactRecord).where(~ArtifactRecord.uri.like("attachment://%"))
         if created_by is not None:
             query = query.where(ArtifactRecord.created_by == created_by)
         if workflow_id is not None:
