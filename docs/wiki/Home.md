@@ -255,7 +255,6 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 2e. [Sprint 2 Front-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/frontend) | [Sprint 2 Back-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/backend)
 
 ### Sprint 3
-> Links are ready; upload artifacts when available. Tracker: [`MISSING_SUBMISSION_FILES.md`](https://github.com/Sutej12/agent-mesh/blob/main/MISSING_SUBMISSION_FILES.md).
 
 #### Sprint 3 Presentation Video
 - Watch: *(add YouTube URL when published)*
