@@ -254,7 +254,7 @@ Agent Mesh follows an end-to-end modular-monolith pipeline (verified through Spr
 3a. [View Sprint 3 Presentation Slides as PDF](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pdf)
 3b. [Download Sprint 3 Presentation Slides as PowerPoint](https://github.com/Soumen2581/Capstone-Project/blob/master/docs/sprints/AgentMesh_Sprint3_Presentation.pptx)
 #### Live Demo
-3d. [Watch Sprint 3 Demo](#) | [Download Sprint 3 Demo (mp4)](../sprints/AgentMesh_Sprint3_LiveDemo.mp4?raw=1)
+3d. [Watch Sprint 3 Demo](https://www.youtube.com/watch?v=rjkhmR2De0c) | [Download Sprint 3 Demo (mp4)](../sprints/AgentMesh_Sprint3_LiveDemo.mp4?raw=1)
 3e. [Front-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/frontend) | [Back-End Source Code](https://github.com/Sutej12/agent-mesh/tree/main/backend)
 #### Status notes
 - Implementation notes: [SPRINT_3_STATUS.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_STATUS.md) · [SPRINT_3_READINESS.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_READINESS.md) · [SPRINT_3_IMPLEMENTATION_ROADMAP.md](https://github.com/Sutej12/agent-mesh/blob/main/docs/SPRINT_3_IMPLEMENTATION_ROADMAP.md)
