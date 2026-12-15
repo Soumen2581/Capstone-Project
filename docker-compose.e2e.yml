@@ -37,10 +37,22 @@ services:
         condition: service_healthy
 
   frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: "http://localhost:${BACKEND_PORT:-8000}"
+        NEXT_PUBLIC_SITE_URL: "http://localhost:${FRONTEND_PORT:-3000}"
+        NEXT_PUBLIC_SUPABASE_URL: ""
+        NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ""
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ""
     environment:
       NEXT_PUBLIC_SUPABASE_URL: ""
       NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ""
       NEXT_PUBLIC_GOOGLE_CLIENT_ID: ""
+    # The performance gate must exercise the deployable production bundle, not
+    # Next.js development tooling and hot-reload assets inherited from the base stack.
+    volumes: !reset []
 
 volumes:
   postgres-data:
