@@ -8,9 +8,6 @@ Submit one brief. Agent Mesh selects the right specialists, builds a workflow, r
 
 **Wiki:** https://github.com/htmw/F2026-T2-Phoenix/blob/main/docs/wiki/Home.md
 
-**Pending uploads:** [`MISSING_SUBMISSION_FILES.md`](MISSING_SUBMISSION_FILES.md)  
-**Audit checklist (Sprint 0–2):** [`docs/AUDIT_CHECKLIST_SPRINT0-2.md`](docs/AUDIT_CHECKLIST_SPRINT0-2.md)
-
 ## Deploy to Render (one click)
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/htmw/F2026-T2-Phoenix)
