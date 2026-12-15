@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 import uuid
 from datetime import UTC, datetime
 
@@ -117,6 +118,14 @@ class EventLog:
         workflow_id: uuid.UUID | None = None,
         payload: dict[str, object] | None = None,
     ) -> None:
+        if workflow_id is not None:
+            # Identity values are allocated before commit. Without a per-workflow
+            # transaction lock, a later transaction could commit sequence 12 while
+            # sequence 11 is still invisible; a client cursor at 12 would then miss 11
+            # forever. Serialising writers for one workflow makes sequence order equal
+            # commit visibility order without blocking unrelated workflows.
+            lock_key = workflow_id.int & ((1 << 63) - 1)
+            await self._session.execute(select(func.pg_advisory_xact_lock(lock_key)))
         self._session.add(
             NetworkEventRecord(
                 event_type=event_type.value,
@@ -129,11 +138,34 @@ class EventLog:
 
     async def list(
         self, *, workflow_id: uuid.UUID | None = None, limit: int = 100
-    ) -> list[NetworkEventRecord]:
+    ) -> builtins.list[NetworkEventRecord]:
         query = select(NetworkEventRecord)
         if workflow_id is not None:
             query = query.where(NetworkEventRecord.workflow_id == workflow_id)
-        query = query.order_by(NetworkEventRecord.created_at.desc()).limit(limit)
+        query = query.order_by(NetworkEventRecord.sequence.desc()).limit(limit)
+        return list((await self._session.execute(query)).scalars().all())
+
+    async def list_after(
+        self,
+        workflow_id: uuid.UUID,
+        *,
+        after_id: uuid.UUID | None = None,
+        limit: int = 100,
+    ) -> builtins.list[NetworkEventRecord]:
+        """Replay a workflow's durable events in stable chronological order.
+
+        UUID identifiers and transaction-scoped timestamps do not encode insertion
+        order. Writers are serialised per workflow, then the cursor is resolved to the
+        database-assigned monotonic sequence. An unknown or foreign cursor replays from
+        the beginning, allowing a browser to recover after retention cleanup without
+        getting stuck.
+        """
+        query = select(NetworkEventRecord).where(NetworkEventRecord.workflow_id == workflow_id)
+        if after_id is not None:
+            cursor = await self._session.get(NetworkEventRecord, after_id)
+            if cursor is not None and cursor.workflow_id == workflow_id:
+                query = query.where(NetworkEventRecord.sequence > cursor.sequence)
+        query = query.order_by(NetworkEventRecord.sequence.asc()).limit(limit)
         return list((await self._session.execute(query)).scalars().all())
 
 
@@ -307,7 +339,15 @@ class ArtifactStore:
         return self._view(row)
 
     async def get(self, artifact_id: uuid.UUID) -> ArtifactView | None:
-        row = await self._session.get(ArtifactRecord, artifact_id)
+        # Uploaded task inputs are private operator data. They share the artifact table
+        # for ownership/lifecycle bookkeeping, but are intentionally available only
+        # through the authenticated attachments API.
+        row = await self._session.scalar(
+            select(ArtifactRecord).where(
+                ArtifactRecord.id == artifact_id,
+                ~ArtifactRecord.uri.like("attachment://%"),
+            )
+        )
         return None if row is None else self._view(row)
 
     async def list(
@@ -317,7 +357,7 @@ class ArtifactStore:
         workflow_id: uuid.UUID | None = None,
         limit: int = 50,
     ) -> list[ArtifactView]:
-        query = select(ArtifactRecord)
+        query = select(ArtifactRecord).where(~ArtifactRecord.uri.like("attachment://%"))
         if created_by is not None:
             query = query.where(ArtifactRecord.created_by == created_by)
         if workflow_id is not None:

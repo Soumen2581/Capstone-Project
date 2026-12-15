@@ -88,4 +88,7 @@ def build_orchestration_service(
         build_engine(session, providers, settings),
         WorkflowRepository(session),
         providers=providers,
+        generative_engine_factory=lambda ephemeral: build_generative_engine(
+            session, providers, settings, ephemeral
+        ),
     )

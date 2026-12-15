@@ -1,6 +1,6 @@
 # Sprint 2 implementation report
 
-Repository: course (`htmw/F2026-T2-Phoenix`)  
+Final submission repository: `htmw/F2026-T2-Phoenix`  
 Branch: `sprint-2-implementation`  
 Date: 2026-11-03
 

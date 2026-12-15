@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -29,6 +30,25 @@ class UpstreamResult(BaseModel):
     payload: dict[str, object]
 
 
+class InputAttachment(BaseModel):
+    """One validated user file supplied to an agent attempt.
+
+    Raw image bytes stay in this in-memory execution contract and are deliberately
+    hidden from representations. Spreadsheet content is converted to bounded,
+    deterministic text before it reaches the model.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: uuid.UUID
+    filename: str = Field(min_length=1, max_length=240)
+    content_type: str = Field(min_length=1, max_length=128)
+    kind: Literal["image", "spreadsheet"]
+    size_bytes: int = Field(ge=1)
+    extracted_text: str | None = None
+    data: bytes | None = Field(default=None, repr=False)
+
+
 class AgentInput(BaseModel):
     """Everything an agent is given for one attempt."""
 
@@ -39,6 +59,7 @@ class AgentInput(BaseModel):
     agent_id: str
     objective: str
     parameters: dict[str, object] = Field(default_factory=dict)
+    attachments: tuple[InputAttachment, ...] = ()
     upstream: tuple[UpstreamResult, ...] = ()
     attempt: int = Field(default=1, ge=1)
     feedback: str | None = None
@@ -88,6 +109,28 @@ class ExecutionError(BaseModel):
         return self.kind.is_retryable if self.retryable is None else self.retryable
 
 
+class ModelCall(BaseModel):
+    """One provider/model call made inside an outer agent attempt.
+
+    Routing fallback can call several models before one succeeds. Keeping those calls
+    separate preserves which provider incurred each token, cost, latency, and failure;
+    the enclosing :class:`AgentOutput` still carries aggregate spend for workflow
+    budgeting and backwards compatibility.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    provider: str
+    model: str
+    status: ExecutionStatus
+    routing_reason: str | None = None
+    usage: TokenUsage = TokenUsage()
+    cost_usd: float = Field(default=0.0, ge=0.0)
+    latency_ms: float = Field(default=0.0, ge=0.0)
+    error_kind: ErrorKind | None = None
+    error_message: str | None = None
+
+
 class AgentOutput(BaseModel):
     """What an agent produced on one attempt, after schema validation."""
 
@@ -104,6 +147,11 @@ class AgentOutput(BaseModel):
     routing_reason: str | None = None
     #: Next eligible models after this pick (fallback order), as ``provider:model`` ids.
     routing_alternatives: tuple[str, ...] = ()
+    #: When this attempt succeeded (or failed) after another provider/model failed first.
+    fallback_from_provider: str | None = None
+    fallback_from_model: str | None = None
+    #: Provider/model calls made within this outer attempt, in routing order.
+    model_calls: tuple[ModelCall, ...] = ()
     usage: TokenUsage = TokenUsage()
     cost_usd: float = Field(default=0.0, ge=0.0)
     latency_ms: float = Field(default=0.0, ge=0.0)

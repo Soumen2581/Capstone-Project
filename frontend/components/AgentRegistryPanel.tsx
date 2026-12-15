@@ -4,6 +4,44 @@ import { FormEvent, useState } from "react";
 
 import type { AgentEnrollment, AgentSummary } from "@/lib/types";
 
+/** Default hand-off contract so enrolled agents are not schema-empty. */
+const DEFAULT_INPUT_SCHEMA: Record<string, unknown> = {
+  type: "object",
+  description: "Operator hand-off document for an enrolled agent.",
+  required: ["objective"],
+  additionalProperties: false,
+  properties: {
+    objective: {
+      type: "string",
+      minLength: 1,
+      description: "Natural-language objective for this agent step.",
+    },
+    parameters: {
+      type: "object",
+      description: "Operator or planner parameters for this step.",
+      additionalProperties: true,
+    },
+    upstream: {
+      type: "array",
+      description: "Validated payloads from upstream workflow nodes.",
+      items: {
+        type: "object",
+        required: ["node_key", "agent_id", "payload"],
+        properties: {
+          node_key: { type: "string", minLength: 1 },
+          agent_id: { type: "string", minLength: 1 },
+          payload: { type: "object" },
+        },
+        additionalProperties: false,
+      },
+    },
+    feedback: {
+      type: ["string", "null"],
+      description: "Retry feedback from a prior failed attempt, if any.",
+    },
+  },
+};
+
 const DEFAULT_OUTPUT_SCHEMA = JSON.stringify(
   {
     type: "object",
@@ -22,16 +60,10 @@ function capabilityLabel(capability: string): string {
 }
 
 export function AgentRegistryPanel({
-  agents,
   capabilities,
-  busyAgent,
-  onToggleEnabled,
   onEnroll,
 }: {
-  agents: AgentSummary[];
   capabilities: string[];
-  busyAgent: string | null;
-  onToggleEnabled: (agent: AgentSummary) => void;
   onEnroll: (body: AgentEnrollment) => Promise<AgentSummary>;
 }) {
   const [name, setName] = useState("");
@@ -74,7 +106,7 @@ export function AgentRegistryPanel({
           .split(",")
           .map((model) => model.trim())
           .filter(Boolean),
-        input_schema: {},
+        input_schema: DEFAULT_INPUT_SCHEMA,
         output_schema: schema,
         cost_profile: { max_cost_usd: Number.isFinite(cost) ? cost : 0.5, timeout_seconds: 120 },
       });
@@ -91,70 +123,11 @@ export function AgentRegistryPanel({
   };
 
   return (
-    <>
-      <section className="panel" data-testid="agent-registry">
-        <h2 className="panel-title">Registry</h2>
+      <section className="panel developer-enrollment">
+        <h2 className="panel-title">Enroll a custom agent</h2>
         <p className="muted">
-          Every enrolled agent, its capabilities and whether the orchestrator may use it.
-        </p>
-        <div style={{ overflowX: "auto" }}>
-          <table className="registry-table">
-            <thead>
-              <tr>
-                <th>Agent</th>
-                <th>Capabilities</th>
-                <th>Status</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {agents.map((agent) => {
-                const status = agent.status ?? (agent.enabled ? "active" : "disabled");
-                return (
-                  <tr key={agent.id} data-testid={`registry-row-${agent.id}`}>
-                    <td>
-                      <strong>{agent.name}</strong>
-                      <div className="meta">{agent.id}</div>
-                    </td>
-                    <td data-testid={`registry-capabilities-${agent.id}`}>
-                      {agent.capabilities.map((capability) => (
-                        <span key={capability} className="chip" data-capability={capability}>
-                          {capabilityLabel(capability)}
-                        </span>
-                      ))}
-                    </td>
-                    <td>
-                      <span
-                        className={`pill ${status === "active" ? "ok" : "warn"}`}
-                        data-testid={`registry-status-${agent.id}`}
-                        data-status={status}
-                      >
-                        {status}
-                      </span>
-                    </td>
-                    <td>
-                      <button
-                        type="button"
-                        className="px-btn"
-                        disabled={busyAgent === agent.id}
-                        onClick={() => onToggleEnabled(agent)}
-                      >
-                        {agent.enabled ? "Disable" : "Enable"}
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section className="panel">
-        <h2 className="panel-title">Enroll an agent</h2>
-        <p className="muted">
-          A new agent becomes selectable by capability as soon as it is enrolled, and gets its
-          own results table built from its output schema.
+          Define a reusable agent contract for advanced workflows. New agents become available
+          to the workflow builder as soon as enrollment succeeds.
         </p>
         <form onSubmit={(event) => void submit(event)} data-testid="enroll-form">
           <label className="field">
@@ -235,6 +208,5 @@ export function AgentRegistryPanel({
           </div>
         </form>
       </section>
-    </>
   );
 }

@@ -8,10 +8,12 @@ from app.models.agent import AgentCapabilityRecord, AgentRecord
 from app.models.network import (
     AgentMessageRecord,
     AgentPresenceRecord,
+    ArtifactBlobRecord,
     ArtifactRecord,
     DecisionRecord,
     MemoryRecord,
     NetworkEventRecord,
+    TaskAttachmentRecord,
 )
 from app.models.provider import (
     ModelRecord,
@@ -35,6 +37,7 @@ __all__ = [
     "AgentPresenceRecord",
     "AgentRecord",
     "AgentResultRecord",
+    "ArtifactBlobRecord",
     "ArtifactRecord",
     "DecisionRecord",
     "ExecutionRecord",
@@ -45,6 +48,7 @@ __all__ = [
     "ProviderRecord",
     "RoutingPolicyRecord",
     "TaskRecord",
+    "TaskAttachmentRecord",
     "UserRecord",
     "WorkflowEdgeRecord",
     "WorkflowNodeRecord",

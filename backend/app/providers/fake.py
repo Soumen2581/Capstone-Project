@@ -19,7 +19,9 @@ from app.providers.base import (
     LLMProvider,
     ModelSpec,
     ProviderError,
+    estimate_request_input_tokens,
     estimate_tokens,
+    require_image_support,
 )
 from app.schemas.execution import TokenUsage
 
@@ -30,7 +32,14 @@ FAKE_MODELS: tuple[ModelSpec, ...] = (
         id="fake:reasoner",
         provider="fake",
         model_name="fake-reasoner",
-        traits=frozenset({ModelTrait.REASONING, ModelTrait.CODING, ModelTrait.STRUCTURED_OUTPUT}),
+        traits=frozenset(
+            {
+                ModelTrait.REASONING,
+                ModelTrait.CODING,
+                ModelTrait.STRUCTURED_OUTPUT,
+                ModelTrait.VISION,
+            }
+        ),
         context_tokens=128_000,
         max_output_tokens=16_384,
         input_cost_per_million=1.0,
@@ -98,8 +107,16 @@ class FakeProvider(LLMProvider):
         message: str = "scripted failure",
         *,
         model_id: str | None = None,
+        status_code: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
-        error = ProviderError(kind, message, provider=self.name)
+        error = ProviderError(
+            kind,
+            message,
+            provider=self.name,
+            status_code=status_code,
+            retry_after_seconds=retry_after_seconds,
+        )
         if model_id is None:
             self._global_queue.append(error)
         else:
@@ -108,6 +125,7 @@ class FakeProvider(LLMProvider):
     # ---- LLMProvider -------------------------------------------------------
 
     async def generate(self, request: CompletionRequest) -> CompletionResponse:
+        require_image_support(request, provider=self.name)
         self.requests.append(request)
         next_item = self._take(request)
 
@@ -116,7 +134,7 @@ class FakeProvider(LLMProvider):
 
         text = next_item(request) if callable(next_item) else next_item
         usage = TokenUsage(
-            input_tokens=estimate_tokens(request.system_prompt + request.user_prompt),
+            input_tokens=estimate_request_input_tokens(request),
             output_tokens=estimate_tokens(text),
         )
         return CompletionResponse(
@@ -134,7 +152,7 @@ class FakeProvider(LLMProvider):
             yield f"{chunk} "
 
     def estimate_cost(self, request: CompletionRequest) -> float:
-        prompt_tokens = estimate_tokens(request.system_prompt + request.user_prompt)
+        prompt_tokens = estimate_request_input_tokens(request)
         # Assume the model emits its full allowance: the estimate guards a budget, so
         # under-estimating would let a call through that cannot be afforded.
         return request.model.cost_for(

@@ -11,9 +11,16 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 
 from app.domain.enums import ErrorKind, ModelTrait
 from app.schemas.execution import TokenUsage
+
+SUPPORTED_IMAGE_MEDIA_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
+MAX_IMAGE_INPUT_BYTES = 10 * 1024 * 1024
+MAX_IMAGES_PER_REQUEST = 5
+DEFAULT_IMAGE_TOKEN_ESTIMATE = 4_000
 
 
 class ProviderError(Exception):
@@ -31,17 +38,39 @@ class ProviderError(Exception):
         provider: str,
         retryable: bool | None = None,
         status_code: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.message = message
         self.provider = provider
         self.status_code = status_code
+        self.retry_after_seconds = retry_after_seconds
         self._retryable = retryable
 
     @property
     def is_retryable(self) -> bool:
         return self.kind.is_retryable if self._retryable is None else self._retryable
+
+
+def parse_retry_after_seconds(value: str | None) -> float | None:
+    """Parse a standard ``Retry-After`` value into a non-negative delay.
+
+    Providers may send either delta-seconds or an HTTP date. Invalid values are ignored
+    rather than turning an upstream rate-limit response into an adapter failure.
+    """
+    if value is None or not value.strip():
+        return None
+    try:
+        return max(0.0, float(value))
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        return max(0.0, (retry_at - datetime.now(UTC)).total_seconds())
 
 
 class ProviderConfigurationError(ProviderError):
@@ -80,6 +109,31 @@ class ModelSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class ImageInput:
+    """One sanitized image supplied to a multimodal provider request.
+
+    Image bytes are deliberately excluded from ``repr`` so an exception, debugger, or
+    structured log cannot accidentally emit uploaded content. The upload pipeline is
+    responsible for decoding, normalizing, and stripping metadata before this boundary;
+    these checks are a final defence against unsupported or unexpectedly large inputs.
+    """
+
+    media_type: str
+    data: bytes = field(repr=False)
+    estimated_tokens: int = DEFAULT_IMAGE_TOKEN_ESTIMATE
+
+    def __post_init__(self) -> None:
+        if self.media_type not in SUPPORTED_IMAGE_MEDIA_TYPES:
+            raise ValueError(f"unsupported image media type: {self.media_type}")
+        if not self.data:
+            raise ValueError("image input cannot be empty")
+        if len(self.data) > MAX_IMAGE_INPUT_BYTES:
+            raise ValueError("image input exceeds the 10 MiB provider limit")
+        if self.estimated_tokens <= 0:
+            raise ValueError("image token estimate must be positive")
+
+
+@dataclass(frozen=True, slots=True)
 class CompletionRequest:
     """A provider-neutral request.
 
@@ -95,6 +149,11 @@ class CompletionRequest:
     temperature: float = 0.2
     response_schema: dict[str, object] | None = None
     timeout_seconds: float = 120.0
+    images: tuple[ImageInput, ...] = ()
+
+    def __post_init__(self) -> None:
+        if len(self.images) > MAX_IMAGES_PER_REQUEST:
+            raise ValueError(f"a completion may include at most {MAX_IMAGES_PER_REQUEST} images")
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,3 +220,28 @@ def estimate_tokens(text: str) -> int:
     the budget", where over-estimating is the safe direction.
     """
     return max(1, (len(text) + 3) // 4)
+
+
+def estimate_request_input_tokens(request: CompletionRequest) -> int:
+    """Conservative pre-flight token estimate including multimodal input.
+
+    Providers report authoritative usage after a call. Before spending, image inputs
+    need an intentionally conservative allowance because vendor tokenisation varies by
+    model, dimensions, and detail mode.
+    """
+
+    return estimate_tokens(request.system_prompt + request.user_prompt) + sum(
+        image.estimated_tokens for image in request.images
+    )
+
+
+def require_image_support(request: CompletionRequest, *, provider: str) -> None:
+    """Reject image input before an adapter sends it to a text-only model."""
+
+    if request.images and ModelTrait.VISION not in request.model.traits:
+        raise ProviderError(
+            ErrorKind.INVALID_REQUEST,
+            f"{provider}: model '{request.model.id}' does not support image input",
+            provider=provider,
+            retryable=False,
+        )

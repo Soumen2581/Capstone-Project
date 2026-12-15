@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
+import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Header, HTTPException, Query, Request, status
+from fastapi.responses import StreamingResponse
 
 from app.agents.registry import AgentNotFoundError
 from app.api.dependencies import (
@@ -20,7 +24,10 @@ from app.api.dependencies import (
 )
 from app.core.identity import OperatorIdentity
 from app.domain.enums import WorkflowStatus
+from app.messaging.store import EventLog
+from app.models.network import NetworkEventRecord
 from app.schemas.api import AgentRunResponse, NodeDecision, OperatorLimitsView, WorkflowView
+from app.schemas.memory import NetworkEventView
 from app.schemas.workflow import TaskRequest
 from app.services.orchestration_service import (
     NodeControlError,
@@ -31,6 +38,13 @@ from app.services.workflow_repository import WorkflowNotFoundError, WorkflowRepo
 from app.services.workflow_runner import WorkflowRunner
 
 router = APIRouter(tags=["runs"])
+
+_TERMINAL_WORKFLOW_STATUSES = frozenset(
+    {WorkflowStatus.COMPLETED, WorkflowStatus.FAILED, WorkflowStatus.CANCELLED}
+)
+_EVENT_BATCH_SIZE = 100
+_EVENT_POLL_SECONDS = 0.75
+_EVENT_HEARTBEAT_SECONDS = 15.0
 
 
 @router.get(
@@ -108,6 +122,181 @@ async def get_workflow(
 
 
 @router.get(
+    "/workflows/{workflow_id}/events",
+    summary="Stream durable workflow updates",
+    response_class=StreamingResponse,
+)
+async def stream_workflow_events(
+    workflow_id: uuid.UUID,
+    request: Request,
+    operator: OperatorDep,
+    after: Annotated[
+        uuid.UUID | None,
+        Query(description="Resume after this persisted event id."),
+    ] = None,
+    last_event_id: Annotated[
+        uuid.UUID | None,
+        Header(alias="Last-Event-ID"),
+    ] = None,
+) -> StreamingResponse:
+    """Stream an owned workflow as authenticated, replayable SSE.
+
+    Supabase authentication arrives in a Bearer header, so browsers consume this with
+    ``fetch`` rather than native ``EventSource``. Every database poll uses a fresh,
+    short-lived session; an idle browser therefore does not reserve one of the small
+    production connection pool's slots.
+    """
+    factory = request.app.state.session_factory
+    async with factory() as session:
+        try:
+            await WorkflowRepository(session).get_workflow(workflow_id, owner_id=operator.id)
+        except WorkflowNotFoundError:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"workflow '{workflow_id}' not found",
+            ) from None
+
+    return StreamingResponse(
+        _workflow_event_stream(
+            request,
+            workflow_id=workflow_id,
+            owner_id=operator.id,
+            after_id=last_event_id or after,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _workflow_event_stream(
+    request: Request,
+    *,
+    workflow_id: uuid.UUID,
+    owner_id: str,
+    after_id: uuid.UUID | None,
+) -> AsyncIterator[str]:
+    """Yield an authoritative snapshot, then persisted events, until terminal."""
+    factory = request.app.state.session_factory
+    cursor = after_id
+    sent_snapshot = False
+    last_snapshot_json: dict[str, object] | None = None
+    last_heartbeat = time.monotonic()
+
+    while True:
+        if await request.is_disconnected():
+            return
+
+        frames: list[str] = []
+        async with factory() as session:
+            repository = WorkflowRepository(session)
+            events = list(
+                await EventLog(session).list_after(
+                    workflow_id,
+                    after_id=cursor,
+                    limit=_EVENT_BATCH_SIZE,
+                )
+            )
+            try:
+                workflow = await repository.get_workflow(workflow_id, owner_id=owner_id)
+            except WorkflowNotFoundError:
+                # It was owned when the stream opened. If it disappears now, it was
+                # deleted while connected; an event stream can only end, not change its
+                # already-sent HTTP status.
+                return
+
+            terminal = WorkflowStatus(workflow.status) in _TERMINAL_WORKFLOW_STATUSES
+            # Events are queried before the workflow so a terminal event cannot carry
+            # an older running snapshot. If the terminal transaction committed between
+            # those two reads, one final query catches its event before the stream
+            # closes. Both statements run at READ COMMITTED in production.
+            if terminal and len(events) < _EVENT_BATCH_SIZE:
+                replay_cursor = events[-1].id if events else cursor
+                events.extend(
+                    await EventLog(session).list_after(
+                        workflow_id,
+                        after_id=replay_cursor,
+                        limit=_EVENT_BATCH_SIZE - len(events),
+                    )
+                )
+
+            snapshot = WorkflowView.from_record(workflow)
+            snapshot_json = snapshot.model_dump(mode="json")
+            snapshot_changed = snapshot_json != last_snapshot_json
+            if not sent_snapshot or (snapshot_changed and not events):
+                frames.append(
+                    _sse_frame(
+                        event="snapshot",
+                        data={"event": None, "workflow": snapshot_json},
+                    )
+                )
+                sent_snapshot = True
+
+            for row in events:
+                cursor = row.id
+                frames.append(
+                    _sse_frame(
+                        event="workflow",
+                        event_id=row.id,
+                        data={
+                            "event": _event_view(row).model_dump(mode="json"),
+                            "workflow": snapshot_json,
+                        },
+                    )
+                )
+            if frames:
+                last_snapshot_json = snapshot_json
+
+        # Do not yield while the session context is open: a slow browser must never
+        # reserve a managed-Postgres connection while network backpressure clears.
+        for frame in frames:
+            yield frame
+
+        # Drain every persisted event before closing a terminal stream. A full batch
+        # means more may remain, so loop immediately rather than sleeping.
+        if len(events) >= _EVENT_BATCH_SIZE:
+            continue
+        if terminal:
+            return
+
+        now = time.monotonic()
+        if now - last_heartbeat >= _EVENT_HEARTBEAT_SECONDS:
+            yield ": keep-alive\n\n"
+            last_heartbeat = now
+        await asyncio.sleep(_EVENT_POLL_SECONDS)
+
+
+def _event_view(row: NetworkEventRecord) -> NetworkEventView:
+    return NetworkEventView(
+        id=row.id,
+        event_type=row.event_type,
+        actor_id=row.actor_id,
+        workflow_id=row.workflow_id,
+        payload=dict(row.payload),
+        created_at=row.created_at,
+    )
+
+
+def _sse_frame(
+    *,
+    event: str,
+    data: dict[str, object],
+    event_id: uuid.UUID | None = None,
+) -> str:
+    lines: list[str] = []
+    if event_id is not None:
+        lines.append(f"id: {event_id}")
+    lines.append(f"event: {event}")
+    # Compact, single-line JSON means user content containing newlines remains valid
+    # JSON without requiring one SSE `data:` prefix per rendered line.
+    lines.append(f"data: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}")
+    return "\n".join(lines) + "\n\n"
+
+
+@router.get(
     "/workflows/{workflow_id}/thread",
     response_model=list[WorkflowView],
     summary="Get every turn in a workflow's conversation, oldest first",
@@ -125,7 +314,10 @@ async def get_thread(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"workflow '{workflow_id}' not found"
         ) from None
-    return [WorkflowView.from_record(record, include_executions=False) for record in records]
+    # A chat thread is an inspection surface, not the lightweight sidebar list. Keep
+    # attempt detail so historical turns retain the provider, model, token, fallback,
+    # and cost provenance shown for the active turn.
+    return [WorkflowView.from_record(record) for record in records]
 
 
 @router.post(
@@ -169,6 +361,7 @@ async def cancel_workflow(
 )
 async def resume_workflow(
     workflow_id: uuid.UUID,
+    request: Request,
     service: OrchestrationServiceDep,
     runner: WorkflowRunnerDep,
     repository: RepositoryDep,
@@ -180,12 +373,29 @@ async def resume_workflow(
 ) -> WorkflowView:
     """Pick up where the workflow left off, without re-running finished nodes."""
     try:
-        await repository.get_workflow(workflow_id, owner_id=operator.id)
+        record = await repository.get_workflow(workflow_id, owner_id=operator.id)
+        if bool((record.selection or {}).get("generated")) and not record.nodes:
+            # A server may have stopped while the background designer still owned this
+            # empty shell. Resume recreates that job from its persisted task instead of
+            # asking the normal planner to load a graph that does not exist yet.
+            await repository.commit()
+            runner.start_resume(workflow_id)
+            if wait:
+                await runner.wait_for(workflow_id, seconds=600.0)
+                # The background runner commits through a different session. The
+                # request-scoped session already loaded this shell with an empty
+                # select-in relationship, so reusing it can return the stale empty graph
+                # even after the run completes. Reload through a fresh identity map.
+                async with request.app.state.session_factory() as refresh_session:
+                    refreshed = await WorkflowRepository(refresh_session).get_workflow(
+                        workflow_id, owner_id=operator.id
+                    )
+                    return WorkflowView.from_record(refreshed)
+            return WorkflowView.from_record(record)
         if wait:
             result = await service.resume(workflow_id)
             return WorkflowView.from_record(result.workflow)
 
-        record = await repository.get_workflow(workflow_id, owner_id=operator.id)
         if record.status == WorkflowStatus.COMPLETED:
             raise WorkflowNotResumableError(f"workflow '{workflow_id}' has already completed")
         runner.start_resume(workflow_id)

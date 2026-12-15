@@ -9,12 +9,26 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.builtin import agent_display_name
 from app.domain.enums import ExecutionStatus, NodeStatus, WorkflowStatus
 from app.models.workflow import WorkflowRecord
+from app.schemas.attachments import AttachmentView
 from app.schemas.execution import AgentOutput
+
+
+class ModelCallSummary(BaseModel):
+    provider: str
+    model: str
+    status: ExecutionStatus
+    routing_reason: str | None = None
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+    latency_ms: float
+    error_kind: str | None = None
+    error_message: str | None = None
 
 
 class ExecutionSummary(BaseModel):
@@ -22,6 +36,11 @@ class ExecutionSummary(BaseModel):
     status: ExecutionStatus
     provider: str | None
     model: str | None
+    routing_reason: str | None = None
+    routing_alternatives: list[str] = Field(default_factory=list)
+    fallback_from_provider: str | None = None
+    fallback_from_model: str | None = None
+    model_calls: list[ModelCallSummary] = Field(default_factory=list)
     input_tokens: int
     output_tokens: int
     cost_usd: float
@@ -72,6 +91,7 @@ class WorkflowView(BaseModel):
     task_id: uuid.UUID
     status: WorkflowStatus
     request: str = ""
+    attachments: list[AttachmentView] = Field(default_factory=list)
     owner_id: str = "operator"
     #: The prior turn when this workflow continues a conversation; null for the root.
     parent_workflow_id: uuid.UUID | None = None
@@ -93,6 +113,7 @@ class WorkflowView(BaseModel):
     ) -> WorkflowView:
         nodes = []
         for node in sorted(record.nodes, key=lambda n: n.position):
+            snapshot_name = (node.agent_snapshot or {}).get("name")
             executions: list[ExecutionSummary] = []
             if include_executions:
                 executions = [
@@ -101,6 +122,14 @@ class WorkflowView(BaseModel):
                         status=ExecutionStatus(execution.status),
                         provider=execution.provider_id,
                         model=execution.model_id,
+                        routing_reason=execution.routing_reason,
+                        routing_alternatives=list(execution.routing_alternatives or []),
+                        fallback_from_provider=execution.fallback_from_provider,
+                        fallback_from_model=execution.fallback_from_model,
+                        model_calls=[
+                            ModelCallSummary.model_validate(call)
+                            for call in (execution.model_calls or [])
+                        ],
                         input_tokens=execution.input_tokens,
                         output_tokens=execution.output_tokens,
                         cost_usd=execution.cost_usd,
@@ -115,7 +144,11 @@ class WorkflowView(BaseModel):
                     id=node.id,
                     key=node.node_key,
                     agent_id=node.agent_id,
-                    agent_name=agent_display_name(node.agent_id),
+                    agent_name=(
+                        snapshot_name
+                        if isinstance(snapshot_name, str) and snapshot_name.strip()
+                        else agent_display_name(node.agent_id)
+                    ),
                     objective=node.objective,
                     status=NodeStatus(node.status),
                     satisfies=list(node.satisfies),
@@ -135,6 +168,7 @@ class WorkflowView(BaseModel):
             task_id=record.task_id,
             status=WorkflowStatus(record.status),
             request=record.task.request if record.task is not None else "",
+            attachments=_attachment_views(record),
             owner_id=record.owner_id,
             parent_workflow_id=record.parent_workflow_id,
             nodes=nodes,
@@ -155,6 +189,20 @@ class WorkflowView(BaseModel):
             started_at=record.started_at,
             completed_at=record.completed_at,
         )
+
+
+def _attachment_views(record: WorkflowRecord) -> list[AttachmentView]:
+    """Read the safe metadata snapshot while tolerating legacy task rows."""
+    raw = record.task.parameters.get("attachments")
+    if not isinstance(raw, list):
+        return []
+    views: list[AttachmentView] = []
+    for item in raw:
+        try:
+            views.append(AttachmentView.model_validate(item))
+        except ValidationError:
+            continue
+    return views
 
 
 def _approval_view(payload: dict[str, object] | None) -> ApprovalView | None:

@@ -16,11 +16,40 @@ export type WorkflowStatus =
   | "failed"
   | "cancelled";
 
+export type TaskAttachment = {
+  id: string;
+  filename: string;
+  content_type: string;
+  attachment_type: "image" | "spreadsheet" | "csv";
+  size_bytes: number;
+  sha256: string;
+  metadata: Record<string, unknown>;
+  created_at: string;
+};
+
+export type ModelCallSummary = {
+  provider: string;
+  model: string;
+  status: string;
+  routing_reason?: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number;
+  latency_ms: number;
+  error_kind?: string | null;
+  error_message?: string | null;
+};
+
 export type ExecutionSummary = {
   attempt: number;
   status: string;
   provider: string | null;
   model: string | null;
+  routing_reason?: string | null;
+  routing_alternatives?: string[];
+  fallback_from_provider?: string | null;
+  fallback_from_model?: string | null;
+  model_calls?: ModelCallSummary[];
   input_tokens: number;
   output_tokens: number;
   cost_usd: number;
@@ -65,6 +94,7 @@ export type WorkflowView = {
   task_id: string;
   status: WorkflowStatus;
   request: string;
+  attachments?: TaskAttachment[];
   owner_id?: string;
   parent_workflow_id?: string | null;
   nodes: NodeView[];
@@ -88,6 +118,16 @@ export const TERMINAL_STATUSES: ReadonlySet<WorkflowStatus> = new Set([
   "failed",
   "cancelled",
 ]);
+
+/** Connection health for the durable workflow event stream. */
+export type WorkflowStreamState =
+  | "idle"
+  | "connecting"
+  | "live"
+  | "reconnecting"
+  | "polling"
+  | "closed"
+  | "error";
 
 export type AgentRuntimeStatus =
   | "online"
@@ -250,6 +290,19 @@ export type NetworkEvent = {
   created_at: string;
 };
 
+/**
+ * One server-sent workflow update.
+ *
+ * Snapshot frames have no persisted event or cursor. Update frames pair the durable
+ * event with the authoritative workflow record at that point in time.
+ */
+export type WorkflowStreamEvent = {
+  id: string | null;
+  event_type: string;
+  event: NetworkEvent | null;
+  workflow: WorkflowView;
+};
+
 export type MemoryView = {
   id: string;
   visibility: "private" | "shared" | "workflow";
@@ -301,7 +354,14 @@ export type MetricsSummary = {
   attempt_count: number;
   total_cost_usd: number;
   token_totals: { input: number; output: number; total: number };
-  slowest_agent: { agent_id: string; latency_ms: number } | null;
+  slowest_agent: {
+    agent_id: string;
+    latency_ms: number;
+    workflow_id?: string;
+    node_key?: string;
+    provider?: string | null;
+    model?: string | null;
+  } | null;
   retry_counts: Record<string, number>;
   failing_providers: Record<string, number>;
 };

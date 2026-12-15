@@ -22,17 +22,22 @@ from app.domain.enums import ErrorKind, ExecutionStatus
 from app.providers.base import (
     CompletionRequest,
     CompletionResponse,
+    ImageInput,
     LLMProvider,
     ModelSpec,
     ProviderError,
 )
 from app.providers.registry import NoSuitableModelError, ProviderRegistry
 from app.schemas.agent import AgentDefinition
-from app.schemas.execution import AgentInput, AgentOutput, ExecutionError, TokenUsage
-from app.services.output_validation import validate_agent_output
+from app.schemas.execution import AgentInput, AgentOutput, ExecutionError, ModelCall, TokenUsage
+from app.services.output_validation import validate_agent_input, validate_agent_output
 from app.services.prompting import build_system_prompt, build_user_prompt
 
 logger = get_logger(__name__)
+
+# US_09: when another ranked model remains, abandon a hung/slow primary within this
+# window so fallback can start. The final candidate keeps the agent's full timeout.
+FALLBACK_HANDOFF_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +69,26 @@ class AgentExecutor:
             attempt=agent_input.attempt,
         )
 
+        input_outcome = validate_agent_input(_input_document(agent_input), agent.input_schema)
+        if not input_outcome.valid:
+            log.warning(
+                "agent_input_invalid",
+                validation_error=input_outcome.error,
+                fields=list(input_outcome.fields),
+            )
+            return self._failure(
+                agent,
+                agent_input,
+                ExecutionError(
+                    kind=ErrorKind.INVALID_REQUEST,
+                    message=input_outcome.error or "input failed schema validation",
+                    retryable=False,
+                    details={"fields": list(input_outcome.fields)},
+                ),
+                started_at,
+                started,
+            )
+
         try:
             ranked = self._providers.rank_models(agent.model_preference)
         except NoSuitableModelError as exc:
@@ -80,10 +105,18 @@ class AgentExecutor:
 
         last_error: AgentOutput | None = None
         skipped_providers: set[str] = set()
+        prior_provider: str | None = None
+        prior_model: str | None = None
+        billed_usage = TokenUsage()
+        billed_cost_usd = 0.0
+        model_calls: list[ModelCall] = []
         for index, decision in enumerate(ranked):
             provider, model = decision.provider, decision.model
             if provider.name in skipped_providers:
                 continue
+            has_fallback = any(
+                item.provider.name not in skipped_providers for item in ranked[index + 1 :]
+            )
             output = await self._attempt(
                 agent,
                 agent_input,
@@ -94,9 +127,19 @@ class AgentExecutor:
                 started_at,
                 started,
                 log,
+                accrued_cost_usd=billed_cost_usd,
+                handoff_timeout_seconds=FALLBACK_HANDOFF_SECONDS if has_fallback else None,
             )
+            # Provider/transport failures normally have no usage, but malformed model
+            # output was still generated and billed. One outer workflow attempt is
+            # persisted as one ExecutionRecord, so carry every candidate's billable
+            # usage into the final returned output instead of losing fallback spend.
+            billed_usage += output.usage
+            billed_cost_usd += output.cost_usd
+            if output.provider is not None and output.model is not None:
+                model_calls.append(_model_call(output, routing_reason=decision.reason))
             alternatives = tuple(
-                f"{item.provider.name}:{item.model.id}"
+                item.model.id
                 for item in ranked[index + 1 : index + 6]
                 if item.provider.name not in skipped_providers
             )
@@ -104,6 +147,16 @@ class AgentExecutor:
                 update={
                     "routing_reason": decision.reason,
                     "routing_alternatives": alternatives,
+                    "fallback_from_provider": prior_provider,
+                    "fallback_from_model": prior_model,
+                    "model_calls": tuple(model_calls),
+                    "usage": billed_usage,
+                    "cost_usd": billed_cost_usd,
+                    # Candidate outputs carry call-local latency. The outer output is
+                    # the routed attempt and therefore retains end-to-end latency.
+                    "latency_ms": (time.perf_counter() - started) * 1000,
+                    "started_at": started_at,
+                    "completed_at": datetime.now(UTC),
                 }
             )
             if annotated.succeeded:
@@ -112,12 +165,11 @@ class AgentExecutor:
             if not _can_fallback(annotated):
                 return annotated
             # Provider-wide failures skip every remaining model on that adapter.
-            # Model-specific failures (404, per-model quota, bad output) try the next
-            # ranked model — often another id on the same vendor.
-            if annotated.error is not None and annotated.error.kind in {
-                ErrorKind.AUTHENTICATION,
-                ErrorKind.PROVIDER_UNAVAILABLE,
-            }:
+            # A 503 is deliberately *not* treated as provider-wide: vendors such as
+            # Gemini use it when one model is overloaded, so another model on the same
+            # API/key can still succeed. Transport failures and other 5xx responses
+            # continue to hand off directly to another provider.
+            if annotated.error is not None and _failure_blocks_provider(annotated.error):
                 skipped_providers.add(provider.name)
             nxt = next(
                 (
@@ -129,6 +181,7 @@ class AgentExecutor:
             )
             if nxt is None:
                 return annotated
+            prior_provider, prior_model = provider.name, model.id
             log.warning(
                 "provider_fallback",
                 from_provider=provider.name,
@@ -157,11 +210,21 @@ class AgentExecutor:
         started_at: datetime,
         started: float,
         log: Any,
+        *,
+        accrued_cost_usd: float = 0.0,
+        handoff_timeout_seconds: float | None = None,
     ) -> AgentOutput:
         request = self._build_request(agent, agent_input, model)
 
         estimate = provider.estimate_cost(request)
-        if (budget_error := self._check_budget(agent, context, estimate)) is not None:
+        if (
+            budget_error := self._check_budget(
+                agent,
+                context,
+                estimate,
+                accrued_cost_usd=accrued_cost_usd,
+            )
+        ) is not None:
             log.warning(
                 "budget_check_failed",
                 estimated_cost_usd=round(estimate, 6),
@@ -171,30 +234,38 @@ class AgentExecutor:
             )
             return self._failure(agent, agent_input, budget_error, started_at, started)
 
+        call_started_at = datetime.now(UTC)
+        call_started = time.perf_counter()
+
+        call_timeout = agent.limits.timeout_seconds
+        if handoff_timeout_seconds is not None:
+            call_timeout = min(call_timeout, handoff_timeout_seconds)
+
         log.info(
             "agent_execution_started",
             provider=provider.name,
             model=model.id,
             routing_reason=reason,
             estimated_cost_usd=round(estimate, 6),
+            call_timeout_seconds=call_timeout,
+            fallback_handoff=handoff_timeout_seconds is not None,
         )
 
         try:
-            response = await asyncio.wait_for(
-                provider.generate(request), timeout=agent.limits.timeout_seconds
-            )
+            response = await asyncio.wait_for(provider.generate(request), timeout=call_timeout)
         except TimeoutError:
-            log.warning("agent_execution_timed_out", timeout_seconds=agent.limits.timeout_seconds)
+            log.warning("agent_execution_timed_out", timeout_seconds=call_timeout)
             return self._failure(
                 agent,
                 agent_input,
                 ExecutionError(
                     kind=ErrorKind.TIMEOUT,
-                    message=f"agent exceeded {agent.limits.timeout_seconds}s",
+                    message=f"agent exceeded {call_timeout}s",
                     provider=provider.name,
+                    retryable=True,
                 ),
-                started_at,
-                started,
+                call_started_at,
+                call_started,
                 provider=provider.name,
                 model=model.id,
                 status=ExecutionStatus.TIMED_OUT,
@@ -207,6 +278,11 @@ class AgentExecutor:
                 error_kind=exc.kind.value,
                 retryable=exc.is_retryable,
             )
+            details: dict[str, object] = {}
+            if exc.status_code is not None:
+                details["status_code"] = exc.status_code
+            if exc.retry_after_seconds is not None:
+                details["retry_after_seconds"] = exc.retry_after_seconds
             return self._failure(
                 agent,
                 agent_input,
@@ -215,9 +291,10 @@ class AgentExecutor:
                     message=exc.message,
                     retryable=exc.is_retryable,
                     provider=exc.provider,
+                    details=details,
                 ),
-                started_at,
-                started,
+                call_started_at,
+                call_started,
                 provider=provider.name,
                 model=model.id,
             )
@@ -225,7 +302,14 @@ class AgentExecutor:
             log.info("agent_execution_cancelled")
             raise
 
-        return self._validate(agent, agent_input, response, model, started_at, started)
+        return self._validate(
+            agent,
+            agent_input,
+            response,
+            model,
+            call_started_at,
+            call_started,
+        )
 
     # ---- internals ---------------------------------------------------------
 
@@ -241,31 +325,51 @@ class AgentExecutor:
             temperature=preference.temperature,
             response_schema=agent.output_schema,
             timeout_seconds=agent.limits.timeout_seconds,
+            images=tuple(
+                ImageInput(media_type=attachment.content_type, data=attachment.data)
+                for attachment in agent_input.attachments
+                if attachment.kind == "image" and attachment.data is not None
+            ),
         )
 
     @staticmethod
     def _check_budget(
-        agent: AgentDefinition, context: ExecutionContext, estimate: float
+        agent: AgentDefinition,
+        context: ExecutionContext,
+        estimate: float,
+        *,
+        accrued_cost_usd: float = 0.0,
     ) -> ExecutionError | None:
-        if estimate > agent.limits.max_cost_usd:
+        cumulative_estimate = accrued_cost_usd + estimate
+        details: dict[str, object] = {
+            "estimated_cost_usd": estimate,
+            "accrued_cost_usd": accrued_cost_usd,
+            "cumulative_estimate_usd": cumulative_estimate,
+        }
+        if cumulative_estimate > agent.limits.max_cost_usd:
             return ExecutionError(
                 kind=ErrorKind.BUDGET_EXCEEDED,
                 message=(
-                    f"estimated cost ${estimate:.4f} exceeds the agent's limit of "
+                    f"estimated cumulative cost ${cumulative_estimate:.4f} exceeds "
+                    "the agent's limit of "
                     f"${agent.limits.max_cost_usd:.2f}"
                 ),
                 retryable=False,
-                details={"estimated_cost_usd": estimate},
+                details=details,
             )
-        if context.remaining_budget_usd is not None and estimate > context.remaining_budget_usd:
+        if (
+            context.remaining_budget_usd is not None
+            and cumulative_estimate > context.remaining_budget_usd
+        ):
             return ExecutionError(
                 kind=ErrorKind.BUDGET_EXCEEDED,
                 message=(
-                    f"estimated cost ${estimate:.4f} exceeds the workflow's remaining "
+                    f"estimated cumulative cost ${cumulative_estimate:.4f} exceeds "
+                    "the workflow's remaining "
                     f"budget of ${context.remaining_budget_usd:.4f}"
                 ),
                 retryable=False,
-                details={"estimated_cost_usd": estimate},
+                details=details,
             )
         return None
 
@@ -371,12 +475,30 @@ class AgentExecutor:
         )
 
 
+def _model_call(output: AgentOutput, *, routing_reason: str) -> ModelCall:
+    """Project one call-local outcome into its durable attribution record."""
+    if output.provider is None or output.model is None:  # pragma: no cover - caller guards
+        raise ValueError("a model call requires provider and model provenance")
+    return ModelCall(
+        provider=output.provider,
+        model=output.model,
+        status=output.status,
+        routing_reason=routing_reason,
+        usage=output.usage,
+        cost_usd=output.cost_usd,
+        latency_ms=output.latency_ms,
+        error_kind=output.error.kind if output.error else None,
+        error_message=output.error.message if output.error else None,
+    )
+
+
 def _can_fallback(output: AgentOutput) -> bool:
     """Whether another ranked model might succeed where this one did not.
 
     Hard stops: authentication (same key fails across that vendor's catalogue) and
-    budget / cancel. Everything else — including model-not-found 404s, per-model rate
-    limits, and invalid output — can try the next candidate.
+    budget / cancel. Rate limits remain eligible for fallback because a different
+    provider may still serve the request; ``_failure_blocks_provider`` prevents trying
+    more models on the already-limited provider.
     """
     if output.error is None:
         return False
@@ -384,6 +506,42 @@ def _can_fallback(output: AgentOutput) -> bool:
         ErrorKind.AUTHENTICATION,
         ErrorKind.BUDGET_EXCEEDED,
         ErrorKind.CANCELLED,
+        ErrorKind.INVALID_REQUEST,
+    }
+
+
+def _failure_blocks_provider(error: ExecutionError) -> bool:
+    """Whether the failure makes every other model on this provider unusable.
+
+    Authentication and rate limits generally apply to the credential/project, so another
+    model on the same provider would only add load; another provider remains eligible.
+    A transport failure has no HTTP status and is adapter-wide. Most upstream 5xx
+    responses are treated the same way. HTTP 503 is the important exception: several
+    model APIs use it for model-specific capacity pressure, so the next catalogue model
+    is a useful fallback before abandoning the provider entirely.
+    """
+    if error.kind in {ErrorKind.AUTHENTICATION, ErrorKind.RATE_LIMITED}:
+        return True
+    if error.kind is not ErrorKind.PROVIDER_UNAVAILABLE:
+        return False
+    return error.details.get("status_code") != 503
+
+
+def _input_document(agent_input: AgentInput) -> dict[str, object]:
+    """Project ``AgentInput`` into the JSON document ``input_schema`` describes."""
+    return {
+        "objective": agent_input.objective,
+        "parameters": dict(agent_input.parameters),
+        "upstream": [
+            {
+                "node_key": item.node_key,
+                "agent_id": item.agent_id,
+                "payload": dict(item.payload),
+            }
+            for item in agent_input.upstream
+        ],
+        "feedback": agent_input.feedback,
+        "context_notes": agent_input.context_notes,
     }
 
 

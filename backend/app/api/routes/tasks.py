@@ -19,6 +19,7 @@ from app.api.dependencies import (
 )
 from app.schemas.api import WorkflowView
 from app.schemas.workflow import TaskRequest
+from app.services.attachments import AttachmentError
 from app.services.generative_service import GenerativeOrchestrator
 from app.services.orchestration_service import (
     UnknownModelOverrideError,
@@ -64,6 +65,11 @@ async def submit_task(
     (trait router + agent Fixed bindings), ``one`` (``shared_model`` for every agent),
     or ``mixed`` (``model_overrides`` per agent). Omit strategy fields to keep Auto.
     """
+    if request.attachment_ids:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="File attachments are supported on bespoke-team tasks.",
+        )
     try:
         if wait:
             result = await service.submit(request, owner_id=operator.id)
@@ -90,7 +96,8 @@ async def submit_task(
 @router.post(
     "/generative",
     response_model=WorkflowView,
-    summary="Design a bespoke agent team for the request and run it (Level 3)",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Create a durable bespoke-team run (Level 3)",
 )
 async def submit_generative_task(
     request: TaskRequest,
@@ -98,19 +105,42 @@ async def submit_generative_task(
     providers: ProviderRegistryDep,
     settings: SettingsDep,
     repository: RepositoryDep,
+    runner: WorkflowRunnerDep,
     operator: OperatorDep,
     _limits: AbuseGuardDep,
+    wait: Annotated[
+        bool,
+        Query(description="Wait for the bespoke team and workflow to finish."),
+    ] = False,
 ) -> WorkflowView:
-    """Design a team of specialist agents for this request, then run it to completion.
+    """Create a workflow immediately, then design and run its team in the background.
 
     Unlike ``POST /tasks``, no agent is selected from the registry: the team is generated
     per request, capped at ``generative_max_agents``, pinned to the cheapest model, and
-    bounded by ``max_cost_usd`` (or the configured default). The run is synchronous
-    because the generated agents live only in memory for this request.
+    bounded by ``max_cost_usd`` (or the configured default). Generated definitions are
+    persisted with the workflow, so refreshes and process boundaries do not erase them.
+
+    ``wait=true`` remains available for scripts, but interactive clients should use the
+    default and follow the workflow event stream.
     """
     service = GenerativeOrchestrator(session, providers, settings, repository)
-    result = await service.submit(request, owner_id=operator.id)
-    return WorkflowView.from_record(result.workflow)
+    try:
+        pending = await service.create_run(request, owner_id=operator.id)
+        # The background runner owns a different database session. Commit the shell
+        # before handing it off so that session can load and update the same workflow.
+        await repository.commit()
+        if wait:
+            result = await service.run_pending(pending)
+            return WorkflowView.from_record(result.workflow)
+
+        runner.start_generative(pending)
+        return WorkflowView.from_record(
+            await repository.get_workflow(pending.workflow_id, owner_id=operator.id)
+        )
+    except (UnservableRequestError, AttachmentError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+        ) from exc
 
 
 @router.post(

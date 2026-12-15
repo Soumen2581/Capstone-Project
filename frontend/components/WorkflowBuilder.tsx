@@ -1,5 +1,6 @@
 "use client";
 
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 
 import type { AgentSummary, PlanPreview } from "@/lib/types";
@@ -26,6 +27,7 @@ export function WorkflowBuilder({
   const [preview, setPreview] = useState<PlanPreview | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [reorderAnnouncement, setReorderAnnouncement] = useState("");
 
   const roster = useMemo(
     () => agents.filter((agent) => agent.enabled !== false),
@@ -45,31 +47,36 @@ export function WorkflowBuilder({
     setPreview(null);
   };
 
-  const onDrop = useCallback(
-    (targetId: string) => {
-      if (!dragId || dragId === targetId) {
-        setDragId(null);
+  const reorderNode = useCallback(
+    (sourceId: string, targetIndex: number) => {
+      const from = nodes.findIndex((node) => node.id === sourceId);
+      if (from < 0 || targetIndex < 0 || targetIndex >= nodes.length || from === targetIndex) {
         return;
       }
-      setNodes((current) => {
-        const from = current.findIndex((node) => node.id === dragId);
-        const to = current.findIndex((node) => node.id === targetId);
-        if (from < 0 || to < 0) {
-          return current;
-        }
-        const next = [...current];
-        const moved = next[from];
-        if (!moved) {
-          return current;
-        }
-        next.splice(from, 1);
-        next.splice(to, 0, moved);
-        return next;
-      });
-      setDragId(null);
+      const next = [...nodes];
+      const [moved] = next.splice(from, 1);
+      if (!moved) {
+        return;
+      }
+      next.splice(targetIndex, 0, moved);
+      setNodes(next);
       setPreview(null);
+      const name = roster.find((agent) => agent.id === moved.agentId)?.name ?? moved.agentId;
+      setReorderAnnouncement(
+        `${name} moved to position ${targetIndex + 1} of ${next.length}.`,
+      );
     },
-    [dragId],
+    [nodes, roster],
+  );
+
+  const onDrop = useCallback(
+    (targetId: string) => {
+      if (dragId && dragId !== targetId) {
+        reorderNode(dragId, nodes.findIndex((node) => node.id === targetId));
+      }
+      setDragId(null);
+    },
+    [dragId, nodes, reorderNode],
   );
 
   const agentIds = nodes.map((node) => node.agentId);
@@ -159,7 +166,11 @@ export function WorkflowBuilder({
         </div>
 
         <div>
-          <h3 className="panel-title">DAG draft (drag to reorder)</h3>
+          <h3 className="panel-title">DAG draft</h3>
+          <p className="meta">Drag agents or use the move controls to reorder them.</p>
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {reorderAnnouncement}
+          </p>
           {nodes.length === 0 ? (
             <p className="muted" data-testid="builder-empty">
               No agents yet. Add specialists from the left.
@@ -174,6 +185,7 @@ export function WorkflowBuilder({
                     className={`builder-node${dragId === node.id ? " dragging" : ""}`}
                     draggable
                     onDragStart={() => setDragId(node.id)}
+                    onDragEnd={() => setDragId(null)}
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={() => onDrop(node.id)}
                     data-testid={`builder-node-${node.agentId}`}
@@ -183,14 +195,36 @@ export function WorkflowBuilder({
                       <strong>{agent?.name ?? node.agentId}</strong>
                       <div className="meta">{node.agentId}</div>
                     </div>
-                    <button
-                      type="button"
-                      className="px-btn danger"
-                      disabled={busy || pending}
-                      onClick={() => removeNode(node.id)}
-                    >
-                      Remove
-                    </button>
+                    <div className="builder-node-actions" role="group" aria-label={`Actions for ${agent?.name ?? node.agentId}`}>
+                      <button
+                        type="button"
+                        className="px-btn ghost builder-move-button"
+                        aria-label={`Move ${agent?.name ?? node.agentId} up`}
+                        title="Move up"
+                        disabled={busy || pending || index === 0}
+                        onClick={() => reorderNode(node.id, index - 1)}
+                      >
+                        <ArrowUp size={16} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="px-btn ghost builder-move-button"
+                        aria-label={`Move ${agent?.name ?? node.agentId} down`}
+                        title="Move down"
+                        disabled={busy || pending || index === nodes.length - 1}
+                        onClick={() => reorderNode(node.id, index + 1)}
+                      >
+                        <ArrowDown size={16} aria-hidden />
+                      </button>
+                      <button
+                        type="button"
+                        className="px-btn danger"
+                        disabled={busy || pending}
+                        onClick={() => removeNode(node.id)}
+                      >
+                        Remove
+                      </button>
+                    </div>
                   </li>
                 );
               })}
